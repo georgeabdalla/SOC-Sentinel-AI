@@ -1,0 +1,136 @@
+[
+  {
+    "report_id": "RPT-2026-001",
+    "alert_id": "ALT-2026-001",
+    "reviewed_at": "2026-12-21T08:32:10Z",
+    "analyst_name": "SOC Analyst - Tier 1",
+    "predicted_label": "DDoS",
+    "confidence": 98.4,
+    "severity": "Critical",
+    "src_ip": "198.51.100.42",
+    "dst_ip": "10.0.10.15",
+    "dst_port": 80,
+    "protocol": "TCP",
+    "mitre_mapping": {
+      "tactic": "Impact",
+      "technique_id": "T1498",
+      "technique_name": "Network Denial of Service"
+    },
+    "decision": "Confirmed",
+    "incident_summary": "Verified volumetric TCP SYN flood directed at public HTTP server 10.0.10.15:80 causing brief spike in half-open connections before edge rate limiting engaged.",
+    "analyst_notes": "Correlated with firewall drop counters showing 4,600+ SYN packets without ACK completion within 15 seconds. Confirmed true positive DDoS burst; edge ACL applied and server returned to normal latency.",
+    "actions_taken": [
+      "Blocked 198.51.100.42 at edge firewall for 24 hours",
+      "Verified SYN cookies active on 10.0.10.15",
+      "Notified Network Operations team to monitor edge bandwidth"
+    ],
+    "validation_status": "validated"
+  },
+  {
+    "report_id": "RPT-2026-002",
+    "alert_id": "ALT-2026-002",
+    "reviewed_at": "2026-12-21T10:24:45Z",
+    "analyst_name": "SOC Analyst - Tier 1",
+    "predicted_label": "PortScan",
+    "confidence": 74.3,
+    "severity": "Low",
+    "src_ip": "10.0.5.100",
+    "dst_ip": "10.0.20.40",
+    "dst_port": 443,
+    "protocol": "TCP",
+    "mitre_mapping": {
+      "tactic": "Discovery",
+      "technique_id": "T1046",
+      "technique_name": "Network Service Discovery"
+    },
+    "decision": "False Positive",
+    "incident_summary": "Internal SYN scan pattern matched authorized weekly vulnerability scanning window targeting subnet 10.0.20.0/24.",
+    "analyst_notes": "Cross-checked CMDB asset inventory and change ticket #CHG-4412. Source 10.0.5.100 is the designated internal vulnerability scanner running its Monday 10:00 UTC job.",
+    "actions_taken": [
+      "No blocking action taken",
+      "Verified scan authorization ticket #CHG-4412",
+      "Tagged scanner IP for review during alert-tuning cycle"
+    ],
+    "validation_status": "validated"
+  },
+  {
+    "report_id": "RPT-2026-003",
+    "alert_id": "ALT-2026-004",
+    "reviewed_at": "2026-12-21T19:15:30Z",
+    "analyst_name": "SOC Analyst - Tier 1",
+    "predicted_label": "SSH-Patator",
+    "confidence": 97.1,
+    "severity": "High",
+    "src_ip": "192.0.2.154",
+    "dst_ip": "10.0.30.12",
+    "dst_port": 22,
+    "protocol": "TCP",
+    "mitre_mapping": {
+      "tactic": "Credential Access",
+      "technique_id": "T1110.001",
+      "technique_name": "Brute Force: Password Guessing"
+    },
+    "decision": "Confirmed",
+    "incident_summary": "Automated SSH dictionary brute-force attack confirmed against host 10.0.30.12:22 with repeated failed root and admin login attempts.",
+    "analyst_notes": "Inspected /var/log/auth.log on 10.0.30.12: 146 failed password attempts from 192.0.2.154 and zero successful logins. Blocked IP and verified PasswordAuthentication is disabled.",
+    "actions_taken": [
+      "Added 192.0.2.154 to perimeter firewall deny list",
+      "Confirmed zero successful logins during attack window",
+      "Validated SSH public-key-only enforcement on host"
+    ],
+    "validation_status": "validated"
+  },
+  {
+    "report_id": "RPT-2026-004",
+    "alert_id": "ALT-2026-005",
+    "reviewed_at": "2026-12-22T02:41:08Z",
+    "analyst_name": "SOC Analyst - Tier 2",
+    "predicted_label": "Web Attack - SQL Injection",
+    "confidence": 94.6,
+    "severity": "Critical",
+    "src_ip": "203.0.113.19",
+    "dst_ip": "10.0.10.22",
+    "dst_port": 443,
+    "protocol": "TCP",
+    "mitre_mapping": {
+      "tactic": "Initial Access",
+      "technique_id": "T1190",
+      "technique_name": "Exploit Public-Facing Application"
+    },
+    "decision": "Escalated",
+    "incident_summary": "High-confidence SQL injection activity detected against production web API 10.0.10.22:443 with elevated response payload sizes indicating possible query tampering.",
+    "analyst_notes": "WAF flagged multiple UNION SELECT patterns targeting /api/v1/search before temporary throttling applied. Escalated to Incident Response lead and AppSec team to assess database exposure.",
+    "actions_taken": [
+      "Applied emergency WAF rule blocking 203.0.113.19",
+      "Preserved HTTP request/response logs for forensic analysis",
+      "Opened high-priority escalation ticket #INC-8821 for IR and AppSec"
+    ],
+    "validation_status": "validated"
+  },
+  {
+    "report_id": "RPT-2026-005",
+    "alert_id": "ALT-2026-017",
+    "reviewed_at": "2026-12-24T10:52:19Z",
+    "analyst_name": "SOC Analyst - Tier 1",
+    "predicted_label": "Benign",
+    "confidence": 58.4,
+    "severity": "Low",
+    "src_ip": "10.0.50.10",
+    "dst_ip": "10.0.50.200",
+    "dst_port": 5432,
+    "protocol": "TCP",
+    "mitre_mapping": {
+      "tactic": "N/A",
+      "technique_id": "N/A",
+      "technique_name": "N/A"
+    },
+    "decision": "False Positive",
+    "incident_summary": "Borderline-confidence flow alert on port 5432 traced to authorized PostgreSQL streaming replication between primary and standby database hosts.",
+    "analyst_notes": "Confirmed with Database Admin that 10.0.50.10 -> 10.0.50.200 matches scheduled midday snapshot sync. Closed to keep the pending triage queue accurate.",
+    "actions_taken": [
+      "Verified backup job status in DB monitoring console",
+      "Closed alert as benign/false positive with no containment needed"
+    ],
+    "validation_status": "validated"
+  }
+]

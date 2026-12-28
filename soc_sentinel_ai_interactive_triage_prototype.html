@@ -1,0 +1,2415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SOC Sentinel AI — Alert Triage Prototype</title>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            bgMain: '#0E1117',
+            bgCard: '#161B26',
+            bgHover: '#1E2536',
+            borderSubtle: '#262D3D',
+            textPrimary: '#F1F5F9',
+            textSecondary: '#94A3B8',
+            accent: '#38BDF8',
+            sevCritical: '#EF4444',
+            sevHigh: '#F97316',
+            sevMedium: '#EAB308',
+            sevLow: '#22C55E',
+            statusPending: '#38BDF8',
+            statusConfirmed: '#22C55E',
+            statusFalsePos: '#94A3B8',
+            statusEscalated: '#A855F7',
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Consolas', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #0E1117;
+      color: #F1F5F9;
+      font-family: 'Inter', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .font-mono { font-family: 'JetBrains Mono', 'Consolas', monospace; }
+
+    /* Custom subtle dark scrollbars */
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #0E1117; }
+    ::-webkit-scrollbar-thumb { background: #262D3D; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #334155; }
+
+    /* Card geometry */
+    .soc-card {
+      background-color: #161B26;
+      border: 1px solid #262D3D;
+      border-radius: 10px;
+    }
+
+    /* Navigation states */
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: #94A3B8;
+      border: 1px solid transparent;
+      transition: all 0.15s ease;
+      cursor: pointer;
+    }
+    .nav-btn:hover {
+      background-color: #1E2536;
+      color: #F1F5F9;
+    }
+    .nav-btn.active {
+      background-color: rgba(56, 189, 248, 0.12);
+      color: #38BDF8;
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+
+    /* Form inputs */
+    .soc-input {
+      background-color: #0E1117;
+      border: 1px solid #262D3D;
+      border-radius: 8px;
+      color: #F1F5F9;
+      font-size: 0.85rem;
+      padding: 8px 12px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .soc-input:focus {
+      border-color: #38BDF8;
+    }
+    .soc-input::placeholder { color: #64748B; }
+
+    /* Decision selection buttons */
+    .decision-btn {
+      border: 1px solid #262D3D;
+      background-color: #0E1117;
+      border-radius: 10px;
+      padding: 12px 14px;
+      text-align: left;
+      transition: all 0.15s ease;
+      cursor: pointer;
+      width: 100%;
+    }
+    .decision-btn:hover {
+      background-color: #1E2536;
+    }
+    .decision-btn.active-confirm {
+      border-color: #22C55E;
+      background-color: rgba(34, 197, 94, 0.12);
+      box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.45);
+    }
+    .decision-btn.active-fp {
+      border-color: #94A3B8;
+      background-color: rgba(148, 163, 184, 0.14);
+      box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.4);
+    }
+    .decision-btn.active-escalate {
+      border-color: #A855F7;
+      background-color: rgba(168, 85, 247, 0.14);
+      box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.45);
+    }
+
+    /* Pill badges */
+    .badge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 9999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+
+    /* JSON syntax highlighting */
+    .json-key { color: #38BDF8; }
+    .json-str { color: #4ADE80; }
+    .json-num { color: #FBBF24; }
+    .json-bool { color: #C084FC; }
+    .json-null { color: #94A3B8; }
+
+    /* Custom range slider */
+    input[type="range"] {
+      accent-color: #38BDF8;
+    }
+
+    /* Toast animation */
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .toast-item {
+      animation: slideIn 0.2s ease-out;
+    }
+
+    /* Subtle fade for screen changes */
+    .screen-view { display: none; }
+    .screen-view.active { display: block; animation: slideIn 0.16s ease-out; }
+  </style>
+</head>
+<body class="bg-bgMain text-textPrimary min-h-screen flex flex-col lg:flex-row">
+
+  <!-- Mobile Top Bar -->
+  <div class="lg:hidden flex items-center justify-between px-4 py-3 bg-bgCard border-b border-borderSubtle sticky top-0 z-40">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-lg bg-accent/15 border border-accent/30 flex items-center justify-center text-accent">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="M12 8v4l2.5 2.5"/>
+        </svg>
+      </div>
+      <div>
+        <div class="text-sm font-semibold leading-tight">SOC Sentinel AI</div>
+        <div class="text-[11px] text-textSecondary">ML-IDS & Agentic Triage</div>
+      </div>
+    </div>
+    <button id="mobileMenuBtn" class="p-2 rounded-lg border border-borderSubtle text-textSecondary hover:text-textPrimary hover:bg-bgHover" aria-label="Toggle navigation">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/>
+      </svg>
+    </button>
+  </div>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="sidebarBackdrop" class="fixed inset-0 bg-black/60 z-40 hidden lg:hidden"></div>
+
+  <!-- Fixed Left Sidebar -->
+  <aside id="sidebar" class="fixed lg:sticky top-0 left-0 z-50 h-screen w-[250px] shrink-0 bg-bgCard border-r border-borderSubtle flex flex-col justify-between transition-transform duration-200 -translate-x-full lg:translate-x-0">
+    <div class="p-4">
+      <!-- Brand Header -->
+      <div class="flex items-center gap-3 px-1 pb-5 mb-4 border-b border-borderSubtle">
+        <div class="w-9 h-9 rounded-lg bg-accent/15 border border-accent/35 flex items-center justify-center text-accent shrink-0">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <circle cx="12" cy="11" r="3"/>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm font-bold text-textPrimary tracking-tight truncate">SOC Sentinel AI</h1>
+          <p class="text-[11px] text-textSecondary truncate">ML-IDS & Agentic Triage</p>
+        </div>
+      </div>
+
+      <!-- Navigation Label -->
+      <div class="px-2 mb-2 text-[10px] font-semibold uppercase tracking-wider text-textSecondary">
+        Workspace
+      </div>
+
+      <!-- EXACTLY 4 Navigation Links (No Settings) -->
+      <nav class="space-y-1.5" aria-label="Primary Navigation">
+        <button class="nav-btn active" data-target="overview">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+              <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+            </svg>
+            <span>Overview Dashboard</span>
+          </span>
+        </button>
+
+        <button class="nav-btn" data-target="queue">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+            </svg>
+            <span>Alerts Queue</span>
+          </span>
+          <span id="navPendingBadge" class="font-mono text-[11px] px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/30">0</span>
+        </button>
+
+        <button class="nav-btn" data-target="investigation">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7"/>
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35"/>
+            </svg>
+            <span>Investigation & HITL</span>
+          </span>
+        </button>
+
+        <button class="nav-btn" data-target="reports">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6M7 4h10a2 2 0 012 2v12a2 2 0 01-2 2H7a2 2 0 01-2-2V6a2 2 0 012-2z"/>
+            </svg>
+            <span>Reports / History</span>
+          </span>
+          <span id="navReportsBadge" class="font-mono text-[11px] px-2 py-0.5 rounded-full bg-statusConfirmed/15 text-statusConfirmed border border-statusConfirmed/30">0</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Sidebar Footer Badge -->
+    <div class="p-4 border-t border-borderSubtle">
+      <div class="rounded-lg bg-bgMain border border-borderSubtle px-3 py-2.5 flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-accent shrink-0 animate-pulse"></span>
+        <span class="text-xs font-medium text-textSecondary">Prototype Mode • Mock Data</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Content Area -->
+  <div class="flex-1 min-w-0 flex flex-col">
+    <!-- Top Header Bar -->
+    <header class="bg-bgMain/95 backdrop-blur border-b border-borderSubtle px-4 sm:px-6 lg:px-8 py-4 sticky top-0 z-30">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h2 id="pageTitle" class="text-xl font-bold text-textPrimary tracking-tight">Overview Dashboard</h2>
+          <p id="pageSubtitle" class="text-xs sm:text-sm text-textSecondary mt-0.5">Real-time intrusion alert summary, ML classification breakdown, and urgent triage queue.</p>
+        </div>
+        <div class="flex items-center gap-2.5">
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-bgCard border border-borderSubtle text-xs text-textSecondary">
+            <span class="w-1.5 h-1.5 rounded-full bg-sevLow"></span>
+            <span class="font-mono" id="liveClock">--:--:--</span>
+          </div>
+          <div class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-bgCard border border-borderSubtle text-xs text-textSecondary">
+            <span>Model:</span>
+            <span class="font-mono text-textPrimary">XGBoost v2.1</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Scrollable Screens Wrapper -->
+    <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto">
+
+      <!-- ========================================================= -->
+      <!-- SCREEN 1: OVERVIEW DASHBOARD                              -->
+      <!-- ========================================================= -->
+      <section id="screen-overview" class="screen-view active space-y-6">
+        <!-- 5 KPI Cards -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-4">
+          <div class="soc-card p-4">
+            <div class="flex items-center justify-between text-xs text-textSecondary mb-2">
+              <span>Total Alerts</span>
+              <svg class="w-4 h-4 text-textSecondary" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/>
+              </svg>
+            </div>
+            <div id="kpiTotal" class="font-mono text-2xl sm:text-3xl font-bold text-textPrimary">0</div>
+            <div class="text-[11px] text-textSecondary mt-1">CICIDS2017 stream</div>
+          </div>
+
+          <div class="soc-card p-4">
+            <div class="flex items-center justify-between text-xs text-textSecondary mb-2">
+              <span>Pending Review</span>
+              <span class="w-2 h-2 rounded-full bg-statusPending"></span>
+            </div>
+            <div id="kpiPending" class="font-mono text-2xl sm:text-3xl font-bold text-statusPending">0</div>
+            <div class="text-[11px] text-textSecondary mt-1">Pending + Under Review</div>
+          </div>
+
+          <div class="soc-card p-4">
+            <div class="flex items-center justify-between text-xs text-textSecondary mb-2">
+              <span>Critical & High</span>
+              <span class="w-2 h-2 rounded-full bg-sevCritical"></span>
+            </div>
+            <div id="kpiCritHigh" class="font-mono text-2xl sm:text-3xl font-bold text-sevCritical">0</div>
+            <div class="text-[11px] text-textSecondary mt-1">High-priority threats</div>
+          </div>
+
+          <div class="soc-card p-4">
+            <div class="flex items-center justify-between text-xs text-textSecondary mb-2">
+              <span>Confirmed Threats</span>
+              <span class="w-2 h-2 rounded-full bg-statusConfirmed"></span>
+            </div>
+            <div id="kpiConfirmed" class="font-mono text-2xl sm:text-3xl font-bold text-statusConfirmed">0</div>
+            <div class="text-[11px] text-textSecondary mt-1">HITL approved incidents</div>
+          </div>
+
+          <div class="soc-card p-4 col-span-2 sm:col-span-1">
+            <div class="flex items-center justify-between text-xs text-textSecondary mb-2">
+              <span>False Positives</span>
+              <span class="w-2 h-2 rounded-full bg-statusFalsePos"></span>
+            </div>
+            <div id="kpiFalsePos" class="font-mono text-2xl sm:text-3xl font-bold text-textSecondary">0</div>
+            <div class="text-[11px] text-textSecondary mt-1">Cleared by analyst</div>
+          </div>
+        </div>
+
+        <!-- 3 Interactive Charts -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <!-- Attack Type Distribution (Horizontal Bar) -->
+          <div class="soc-card p-5 lg:col-span-5">
+            <div class="flex items-center justify-between mb-4">
+              <div>
+                <h3 class="text-sm font-semibold text-textPrimary">Attack Type Distribution</h3>
+                <p class="text-xs text-textSecondary">Count by predicted CICIDS2017 category</p>
+              </div>
+            </div>
+            <div class="relative h-[260px] w-full">
+              <canvas id="chartAttackTypes"></canvas>
+            </div>
+          </div>
+
+          <!-- Severity Breakdown (Doughnut) -->
+          <div class="soc-card p-5 lg:col-span-3 flex flex-col">
+            <div class="mb-4">
+              <h3 class="text-sm font-semibold text-textPrimary">Severity Breakdown</h3>
+              <p class="text-xs text-textSecondary">Distribution across all alerts</p>
+            </div>
+            <div class="relative h-[200px] w-full flex items-center justify-center">
+              <canvas id="chartSeverity"></canvas>
+              <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                <span id="severityCenterTotal" class="font-mono text-2xl font-bold text-textPrimary">0</span>
+                <span class="text-[10px] uppercase tracking-wider text-textSecondary">Alerts</span>
+              </div>
+            </div>
+            <div id="severityLegend" class="grid grid-cols-2 gap-x-3 gap-y-1.5 mt-4 text-xs"></div>
+          </div>
+
+          <!-- Alert Volume Timeline (Line / Area) -->
+          <div class="soc-card p-5 lg:col-span-4">
+            <div class="mb-4">
+              <h3 class="text-sm font-semibold text-textPrimary">Alert Volume Timeline</h3>
+              <p class="text-xs text-textSecondary">Detected events over the last 24 hours</p>
+            </div>
+            <div class="relative h-[260px] w-full">
+              <canvas id="chartTimeline"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recent Urgent Alerts Table -->
+        <div class="soc-card overflow-hidden">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-5 py-4 border-b border-borderSubtle">
+            <div>
+              <h3 class="text-sm font-semibold text-textPrimary">Recent Urgent Alerts</h3>
+              <p class="text-xs text-textSecondary">Top unreviewed alerts prioritized by Critical and High severity</p>
+            </div>
+            <button id="viewAllQueueBtn" class="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1 self-start sm:self-auto">
+              View Full Queue →
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-borderSubtle text-[11px] font-semibold uppercase tracking-wider text-textSecondary bg-bgMain/50">
+                  <th class="px-5 py-3">Alert ID</th>
+                  <th class="px-4 py-3">Timestamp</th>
+                  <th class="px-4 py-3">Source IP</th>
+                  <th class="px-4 py-3">Attack Type</th>
+                  <th class="px-4 py-3">Severity</th>
+                  <th class="px-4 py-3">Confidence</th>
+                  <th class="px-4 py-3">Status</th>
+                  <th class="px-5 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="urgentAlertsBody" class="divide-y divide-borderSubtle text-sm"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- SCREEN 2: ALERTS QUEUE                                    -->
+      <!-- ========================================================= -->
+      <section id="screen-queue" class="screen-view space-y-5">
+        <!-- Ingestion Toolbar -->
+        <div class="soc-card p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <div class="text-sm font-semibold text-textPrimary">Simulated Alert Ingestion</div>
+            <p class="text-xs text-textSecondary">Front-end testing controls to import CICIDS2017 CSV rows or inject a synthetic flow alert.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <input type="file" id="csvFileInput" accept=".csv" class="hidden" />
+            <button id="uploadCsvBtn" class="px-3.5 py-2 rounded-lg bg-bgHover hover:bg-borderSubtle border border-borderSubtle text-xs font-medium text-textPrimary inline-flex items-center gap-2 transition">
+              <svg class="w-4 h-4 text-textSecondary" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1M12 12V4m0 0L8 8m4-4l4 4"/>
+              </svg>
+              Upload CSV
+            </button>
+            <button id="addTestAlertBtn" class="px-3.5 py-2 rounded-lg bg-accent hover:bg-accent/90 text-[#0E1117] text-xs font-semibold inline-flex items-center gap-1.5 transition">
+              <span>+ Add Test Alert</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Filter & Search Bar -->
+        <div class="soc-card p-4 space-y-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div class="lg:col-span-2">
+              <label class="block text-[11px] font-medium text-textSecondary mb-1">Search Alerts</label>
+              <input id="queueSearch" type="text" placeholder="Search Alert ID, Source/Dest IP, or attack type..." class="soc-input w-full" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-textSecondary mb-1">Severity</label>
+              <select id="queueSeverity" class="soc-input w-full">
+                <option value="All">All Severities</option>
+                <option value="Critical">Critical</option>
+                <option value="High">High</option>
+                <option value="Medium">Medium</option>
+                <option value="Low">Low</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-textSecondary mb-1">Status</label>
+              <select id="queueStatus" class="soc-input w-full">
+                <option value="All">All Statuses</option>
+                <option value="Pending">Pending</option>
+                <option value="Under Review">Under Review</option>
+                <option value="Confirmed Threat">Confirmed Threat</option>
+                <option value="False Positive">False Positive</option>
+                <option value="Escalated">Escalated</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-textSecondary mb-1">Attack Type</label>
+              <select id="queueAttackType" class="soc-input w-full">
+                <option value="All">All Attack Types</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-borderSubtle">
+            <div class="flex items-center gap-3 flex-1 max-w-md">
+              <label for="queueMinConf" class="text-xs text-textSecondary whitespace-nowrap">Min Confidence:</label>
+              <input id="queueMinConf" type="range" min="0" max="100" value="0" class="w-full cursor-pointer" />
+              <span id="queueMinConfVal" class="font-mono text-xs text-accent w-10 text-right">0%</span>
+            </div>
+            <div class="flex items-center gap-4">
+              <span id="queueCounter" class="text-xs text-textSecondary font-mono">Showing 0 of 0 alerts</span>
+              <button id="queueResetBtn" class="text-xs font-medium text-textSecondary hover:text-accent transition">Reset Filters</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Detailed Alerts Table -->
+        <div class="soc-card overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-borderSubtle text-[11px] font-semibold uppercase tracking-wider text-textSecondary bg-bgMain/50">
+                  <th class="px-4 py-3">Alert ID</th>
+                  <th class="px-4 py-3">Timestamp</th>
+                  <th class="px-4 py-3">Source IP</th>
+                  <th class="px-4 py-3">Destination IP</th>
+                  <th class="px-4 py-3">Predicted Attack</th>
+                  <th class="px-4 py-3">Confidence</th>
+                  <th class="px-4 py-3">Severity</th>
+                  <th class="px-4 py-3">Status</th>
+                  <th class="px-4 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="queueTableBody" class="divide-y divide-borderSubtle text-sm"></tbody>
+            </table>
+          </div>
+          <!-- Empty State -->
+          <div id="queueEmptyState" class="hidden py-12 px-4 text-center">
+            <p class="text-sm font-medium text-textPrimary mb-1">No alerts match your current filters</p>
+            <p class="text-xs text-textSecondary mb-4">Try adjusting your search query, status, or minimum confidence slider.</p>
+            <button id="queueEmptyResetBtn" class="px-4 py-2 rounded-lg bg-bgHover border border-borderSubtle text-xs font-medium text-accent hover:bg-borderSubtle">Reset Filters</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- SCREEN 3: INVESTIGATION & HITL REVIEW                     -->
+      <!-- ========================================================= -->
+      <section id="screen-investigation" class="screen-view space-y-5">
+        <!-- Top Investigation Header Bar -->
+        <div class="soc-card p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <button id="backToQueueBtn" class="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1">
+              ← Back to Alerts Queue
+            </button>
+            <span class="text-borderSubtle hidden sm:inline">|</span>
+            <div class="flex items-center gap-2">
+              <span id="invAlertId" class="font-mono text-sm font-bold text-textPrimary">ALT-0000</span>
+              <span id="invSeverityBadge"></span>
+              <span id="invStatusBadge"></span>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <label for="invSwitcher" class="text-xs text-textSecondary whitespace-nowrap">Switch Alert:</label>
+            <select id="invSwitcher" class="soc-input font-mono text-xs min-w-[220px]"></select>
+          </div>
+        </div>
+
+        <!-- Two-Column Workspace -->
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          <!-- Left Primary Column (~62%) -->
+          <div class="xl:col-span-7 space-y-5">
+            <!-- Alert & Network Flow Summary -->
+            <div class="soc-card p-5 space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-borderSubtle">
+                <div>
+                  <h3 class="text-sm font-semibold text-textPrimary">Alert & Network Flow Summary</h3>
+                  <p class="text-xs text-textSecondary">ML Classifier output and CICIDS2017 packet-flow features</p>
+                </div>
+                <span class="font-mono text-[11px] px-2.5 py-1 rounded-md bg-bgMain border border-borderSubtle text-textSecondary">Classifier: XGBoost v2.1</span>
+              </div>
+
+              <!-- Key Metadata Strip -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div class="rounded-lg bg-bgMain border border-borderSubtle p-3">
+                  <div class="text-textSecondary mb-1">Source Endpoint</div>
+                  <div id="invSrc" class="font-mono text-textPrimary font-medium break-all">-</div>
+                </div>
+                <div class="rounded-lg bg-bgMain border border-borderSubtle p-3">
+                  <div class="text-textSecondary mb-1">Destination Endpoint</div>
+                  <div id="invDst" class="font-mono text-textPrimary font-medium break-all">-</div>
+                </div>
+                <div class="rounded-lg bg-bgMain border border-borderSubtle p-3">
+                  <div class="text-textSecondary mb-1">Protocol</div>
+                  <div id="invProtocol" class="font-mono text-textPrimary font-medium">-</div>
+                </div>
+                <div class="rounded-lg bg-bgMain border border-borderSubtle p-3">
+                  <div class="text-textSecondary mb-1">Captured Timestamp</div>
+                  <div id="invTimestamp" class="font-mono text-textPrimary font-medium">-</div>
+                </div>
+              </div>
+
+              <!-- Prediction & Confidence Gauge -->
+              <div class="rounded-lg bg-bgMain border border-borderSubtle p-4">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2">
+                  <div>
+                    <span class="text-xs text-textSecondary">Predicted Attack Class:</span>
+                    <span id="invAttackType" class="ml-2 text-sm font-bold text-textPrimary">-</span>
+                  </div>
+                  <div class="font-mono text-sm font-bold" id="invConfText">0%</div>
+                </div>
+                <div class="w-full h-2.5 rounded-full bg-bgCard border border-borderSubtle overflow-hidden">
+                  <div id="invConfBar" class="h-full rounded-full transition-all duration-300" style="width: 0%;"></div>
+                </div>
+              </div>
+
+              <!-- CICIDS2017 Flow Features Grid -->
+              <div>
+                <div class="text-xs font-semibold uppercase tracking-wider text-textSecondary mb-2.5">CICIDS2017 Flow Features</div>
+                <div id="invFlowGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5"></div>
+              </div>
+            </div>
+
+            <!-- AI Agent Investigation & Threat Intelligence -->
+            <div class="soc-card p-5 space-y-5">
+              <div class="pb-3 border-b border-borderSubtle">
+                <h3 class="text-sm font-semibold text-textPrimary">AI Agent Investigation & Threat Intelligence</h3>
+                <p class="text-xs text-textSecondary">Structured orchestration output from LangGraph agent workflow</p>
+              </div>
+
+              <!-- Simulated LangGraph Trace Pills -->
+              <div class="flex flex-wrap items-center gap-2 text-[11px] font-medium">
+                <span class="px-2.5 py-1 rounded-full bg-statusConfirmed/15 text-statusConfirmed border border-statusConfirmed/30">1. ML Classified ✓</span>
+                <span class="text-textSecondary">→</span>
+                <span class="px-2.5 py-1 rounded-full bg-statusConfirmed/15 text-statusConfirmed border border-statusConfirmed/30">2. Flow Enriched ✓</span>
+                <span class="text-textSecondary">→</span>
+                <span class="px-2.5 py-1 rounded-full bg-statusConfirmed/15 text-statusConfirmed border border-statusConfirmed/30">3. MITRE Mapped ✓</span>
+                <span class="text-textSecondary">→</span>
+                <span class="px-2.5 py-1 rounded-full bg-accent/15 text-accent border border-accent/30">4. Report Drafted ✓</span>
+              </div>
+
+              <!-- Analysis Narrative -->
+              <div>
+                <div class="text-xs font-semibold uppercase tracking-wider text-textSecondary mb-1.5">Incident Analysis</div>
+                <p id="invAnalysis" class="text-sm leading-relaxed text-textPrimary/90 bg-bgMain border border-borderSubtle rounded-lg p-3.5"></p>
+              </div>
+
+              <!-- MITRE ATT&CK Mapping -->
+              <div>
+                <div class="text-xs font-semibold uppercase tracking-wider text-textSecondary mb-2">MITRE ATT&CK Mapping</div>
+                <div id="invMitreList" class="grid grid-cols-1 gap-2.5"></div>
+              </div>
+
+              <!-- Recommended Actions -->
+              <div>
+                <div class="text-xs font-semibold uppercase tracking-wider text-textSecondary mb-2">Recommended Mitigation & Containment</div>
+                <ul id="invActionsList" class="space-y-2 text-sm text-textPrimary/90"></ul>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Sticky Column (~38%): HITL Decision Panel -->
+          <div class="xl:col-span-5 xl:sticky xl:top-24 space-y-4">
+            <div class="soc-card p-5 space-y-4">
+              <div class="pb-3 border-b border-borderSubtle">
+                <h3 class="text-sm font-semibold text-textPrimary">Human-in-the-Loop (HITL) Decision</h3>
+                <p class="text-xs text-textSecondary">Verify AI findings and record the final disposition for this alert.</p>
+              </div>
+
+              <!-- Previously Reviewed Banner -->
+              <div id="invReviewedBanner" class="hidden rounded-lg p-3.5 border text-xs space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-textPrimary">Previously Reviewed</span>
+                  <span id="invBannerBadge"></span>
+                </div>
+                <div class="text-textSecondary">
+                  By <span id="invBannerAnalyst" class="text-textPrimary font-medium"></span> at <span id="invBannerTime" class="font-mono"></span>
+                </div>
+                <div id="invBannerNote" class="text-textPrimary/90 italic pt-1"></div>
+              </div>
+
+              <!-- 3 Decision Options -->
+              <div class="space-y-2.5">
+                <div class="text-xs font-medium text-textSecondary">Select Disposition</div>
+                <button type="button" class="decision-btn" data-decision="Confirmed Threat">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-semibold text-statusConfirmed">Confirm Threat</span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-statusConfirmed"></span>
+                  </div>
+                  <div class="text-[11px] text-textSecondary mt-0.5">Validate true positive and document containment actions.</div>
+                </button>
+
+                <button type="button" class="decision-btn" data-decision="False Positive">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-semibold text-statusFalsePos">Mark False Positive</span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-statusFalsePos"></span>
+                  </div>
+                  <div class="text-[11px] text-textSecondary mt-0.5">Dismiss as benign or authorized network activity.</div>
+                </button>
+
+                <button type="button" class="decision-btn" data-decision="Escalated">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-semibold text-statusEscalated">Escalate</span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-statusEscalated"></span>
+                  </div>
+                  <div class="text-[11px] text-textSecondary mt-0.5">Escalate to Tier-2 / Incident Response for deeper forensics.</div>
+                </button>
+              </div>
+
+              <!-- Analyst Name -->
+              <div>
+                <label for="invAnalystName" class="block text-xs font-medium text-textSecondary mb-1">Analyst Name</label>
+                <input id="invAnalystName" type="text" value="SOC Analyst" class="soc-input w-full" />
+              </div>
+
+              <!-- Analyst Notes -->
+              <div>
+                <label for="invAnalystNotes" class="block text-xs font-medium text-textSecondary mb-1">Analyst Notes</label>
+                <textarea id="invAnalystNotes" rows="4" placeholder="Add verification rationale, firewall ticket ID, or containment notes..." class="soc-input w-full resize-y"></textarea>
+              </div>
+
+              <!-- Save CTA -->
+              <button id="saveDecisionBtn" class="w-full py-2.5 px-4 rounded-lg bg-accent hover:bg-accent/90 text-[#0E1117] font-semibold text-sm transition cursor-pointer">
+                Save Decision & Generate Report
+              </button>
+
+              <!-- Quick Link to Generated Report -->
+              <button id="viewGeneratedReportBtn" class="hidden w-full py-2 px-4 rounded-lg bg-bgHover hover:bg-borderSubtle border border-borderSubtle text-accent font-medium text-xs transition cursor-pointer">
+                View Generated Report →
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- SCREEN 4: REPORTS / HISTORY                               -->
+      <!-- ========================================================= -->
+      <section id="screen-reports" class="screen-view space-y-5">
+        <!-- Search & Filters -->
+        <div class="soc-card p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="lg:col-span-2">
+            <label class="block text-[11px] font-medium text-textSecondary mb-1">Search Reports</label>
+            <input id="reportSearch" type="text" placeholder="Search Report ID, Alert ID, Attack Type, IP, or notes..." class="soc-input w-full" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium text-textSecondary mb-1">Final Decision</label>
+            <select id="reportDecisionFilter" class="soc-input w-full">
+              <option value="All">All Decisions</option>
+              <option value="Confirmed Threat">Confirmed Threat</option>
+              <option value="False Positive">False Positive</option>
+              <option value="Escalated">Escalated</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-medium text-textSecondary mb-1">Severity</label>
+            <select id="reportSeverityFilter" class="soc-input w-full">
+              <option value="All">All Severities</option>
+              <option value="Critical">Critical</option>
+              <option value="High">High</option>
+              <option value="Medium">Medium</option>
+              <option value="Low">Low</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Master-Detail Layout -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <!-- Left Pane: Scrollable Report Archive -->
+          <div class="soc-card lg:col-span-4 overflow-hidden flex flex-col max-h-[760px]">
+            <div class="px-4 py-3 border-b border-borderSubtle flex items-center justify-between">
+              <span class="text-xs font-semibold uppercase tracking-wider text-textSecondary">Reviewed Incidents</span>
+              <span id="reportsListCount" class="font-mono text-xs text-accent">0</span>
+            </div>
+            <div id="reportsList" class="divide-y divide-borderSubtle overflow-y-auto flex-1"></div>
+          </div>
+
+          <!-- Right Pane: Report Viewer -->
+          <div class="soc-card lg:col-span-8 overflow-hidden">
+            <!-- Empty state -->
+            <div id="reportViewerEmpty" class="hidden py-16 px-6 text-center">
+              <p class="text-sm font-medium text-textPrimary mb-1">No matching incident reports found</p>
+              <p class="text-xs text-textSecondary">Adjust your filters or complete a HITL review on an alert to generate a new report.</p>
+            </div>
+
+            <!-- Active Viewer -->
+            <div id="reportViewerContent">
+              <!-- Toolbar -->
+              <div class="p-4 border-b border-borderSubtle flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div class="flex items-center gap-1.5 bg-bgMain p-1 rounded-lg border border-borderSubtle self-start">
+                  <button id="tabReadableBtn" class="px-3 py-1.5 rounded-md text-xs font-medium bg-bgHover text-textPrimary transition">Readable Report</button>
+                  <button id="tabJsonBtn" class="px-3 py-1.5 rounded-md text-xs font-medium text-textSecondary hover:text-textPrimary transition">Structured JSON</button>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button id="downloadJsonBtn" class="px-3 py-1.5 rounded-lg bg-bgHover hover:bg-borderSubtle border border-borderSubtle text-xs font-medium text-textPrimary transition">
+                    Download JSON
+                  </button>
+                  <button id="downloadTxtBtn" class="px-3 py-1.5 rounded-lg bg-accent/15 hover:bg-accent/25 border border-accent/35 text-xs font-medium text-accent transition">
+                    Download Report (.txt)
+                  </button>
+                </div>
+              </div>
+
+              <!-- Readable Report Tab -->
+              <div id="reportReadablePane" class="p-5 sm:p-6 space-y-6"></div>
+
+              <!-- Structured JSON Tab -->
+              <div id="reportJsonPane" class="hidden p-5 sm:p-6 space-y-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs text-textSecondary">Validated Incident Report Payload (JSON)</span>
+                  <button id="copyJsonBtn" class="px-3 py-1 rounded-md bg-bgHover hover:bg-borderSubtle border border-borderSubtle text-xs font-medium text-textPrimary transition">
+                    Copy JSON
+                  </button>
+                </div>
+                <pre id="reportJsonPre" class="font-mono text-xs leading-relaxed bg-bgMain border border-borderSubtle rounded-lg p-4 overflow-x-auto max-h-[580px] overflow-y-auto"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-[60] flex flex-col gap-2 max-w-sm"></div>
+
+  <script>
+    // =========================================================================
+    // 1. INITIAL MOCK DATASET (15 CICIDS2017-INSPIRED ALERTS)
+    // =========================================================================
+    const initialAlerts = [
+      // 9 Unreviewed (Pending / Under Review)
+      {
+        id: 'ALT-1001',
+        timestamp: '2026-12-23 14:18:22',
+        hourBucket: '14:00',
+        srcIp: '203.0.113.45',
+        srcPort: 52341,
+        dstIp: '10.0.10.25',
+        dstPort: 80,
+        protocol: 'TCP',
+        attackType: 'DDoS',
+        severity: 'Critical',
+        confidence: 98.6,
+        status: 'Pending',
+        flowFeatures: {
+          flowDurationMs: 12450,
+          totalFwdPackets: 4820,
+          totalBwdPackets: 112,
+          flowBytesPerSec: 1842300,
+          flowPacketsPerSec: 396.1,
+          synFlagCount: 1420,
+          ackFlagCount: 3180,
+          packetLengthMean: 128.4,
+          avgPacketSize: 134.2,
+        },
+        agentAnalysis: 'Extremely high forward packet rate with asymmetric response traffic targeting internal web server 10.0.10.25:80. Sustained SYN/ACK flood characteristics closely match CICIDS2017 DDoS signatures.',
+        mitre: [
+          { tactic: 'Impact', id: 'T1498', name: 'Network Denial of Service', rationale: 'Volumetric HTTP/TCP flooding attempting to exhaust target bandwidth and connection pools.' },
+        ],
+        recommendedActions: [
+          'Apply immediate upstream rate limiting and drop traffic from 203.0.113.45/32 at the perimeter firewall.',
+          'Enable SYN-cookie protection and WAF challenge mode for 10.0.10.25.',
+          'Monitor adjacent load-balancer nodes for coordinated botnet source rotation.',
+        ],
+      },
+      {
+        id: 'ALT-1002',
+        timestamp: '2026-12-23 13:55:10',
+        hourBucket: '13:00',
+        srcIp: '198.51.100.88',
+        srcPort: 44120,
+        dstIp: '192.168.10.14',
+        dstPort: 443,
+        protocol: 'TCP',
+        attackType: 'Web Attack - SQL Injection',
+        severity: 'Critical',
+        confidence: 94.2,
+        status: 'Under Review',
+        flowFeatures: {
+          flowDurationMs: 3820,
+          totalFwdPackets: 68,
+          totalBwdPackets: 54,
+          flowBytesPerSec: 42150,
+          flowPacketsPerSec: 31.9,
+          synFlagCount: 2,
+          ackFlagCount: 118,
+          packetLengthMean: 344.8,
+          avgPacketSize: 361.5,
+        },
+        agentAnalysis: 'Anomalous HTTPS POST payload cadence and elevated mean packet sizes sent to the database-backed web endpoint. Flow telemetry indicates crafted query parameters attempting unauthorized data extraction.',
+        mitre: [
+          { tactic: 'Initial Access', id: 'T1190', name: 'Exploit Public-Facing Application', rationale: 'Injecting malicious SQL statements into web application input fields to bypass authentication or dump tables.' },
+        ],
+        recommendedActions: [
+          'Block source IP 198.51.100.88 and inspect WAF payload logs for affected URI paths.',
+          'Audit application database queries to confirm parameterized statements are enforced.',
+          'Check database audit logs for unexpected SELECT/UNION executions within the last 2 hours.',
+        ],
+      },
+      {
+        id: 'ALT-1003',
+        timestamp: '2026-12-23 13:12:47',
+        hourBucket: '13:00',
+        srcIp: '192.0.2.74',
+        srcPort: 60128,
+        dstIp: '172.16.0.40',
+        dstPort: 80,
+        protocol: 'TCP',
+        attackType: 'DoS Hulk',
+        severity: 'High',
+        confidence: 92.5,
+        status: 'Pending',
+        flowFeatures: {
+          flowDurationMs: 9120,
+          totalFwdPackets: 1940,
+          totalBwdPackets: 310,
+          flowBytesPerSec: 912400,
+          flowPacketsPerSec: 246.7,
+          synFlagCount: 380,
+          ackFlagCount: 1790,
+          packetLengthMean: 214.0,
+          avgPacketSize: 229.6,
+        },
+        agentAnalysis: 'Repeated randomized HTTP GET requests generating high unique-URI cache misses on 172.16.0.40. Strongly aligns with DoS Hulk patterns designed to exhaust web server CPU threads.',
+        mitre: [
+          { tactic: 'Impact', id: 'T1498', name: 'Network Denial of Service', rationale: 'Application-layer HTTP flooding causing backend resource starvation.' },
+        ],
+        recommendedActions: [
+          'Throttle concurrent HTTP requests per IP on the reverse proxy.',
+          'Temporarily blacklist 192.0.2.74 and verify backend web worker CPU utilization.',
+          'Inspect access logs for randomized User-Agent headers.',
+        ],
+      },
+      {
+        id: 'ALT-1004',
+        timestamp: '2026-12-23 12:34:05',
+        hourBucket: '12:00',
+        srcIp: '198.51.100.19',
+        srcPort: 38742,
+        dstIp: '10.0.10.12',
+        dstPort: 22,
+        protocol: 'TCP',
+        attackType: 'SSH-Patator',
+        severity: 'High',
+        confidence: 89.7,
+        status: 'Under Review',
+        flowFeatures: {
+          flowDurationMs: 18400,
+          totalFwdPackets: 420,
+          totalBwdPackets: 398,
+          flowBytesPerSec: 28600,
+          flowPacketsPerSec: 44.5,
+          synFlagCount: 18,
+          ackFlagCount: 790,
+          packetLengthMean: 96.3,
+          avgPacketSize: 102.1,
+        },
+        agentAnalysis: 'Burst of repeated SSH authentication handshakes from external host 198.51.100.19 against bastion host 10.0.10.12:22, exhibiting consistent packet symmetry typical of dictionary brute-forcing.',
+        mitre: [
+          { tactic: 'Credential Access', id: 'T1110.001', name: 'Brute Force: Password Guessing', rationale: 'Automated sequential SSH login attempts attempting to discover valid credentials.' },
+        ],
+        recommendedActions: [
+          'Quarantine 198.51.100.19 via fail2ban / perimeter ACL rule.',
+          'Confirm SSH password authentication is disabled in favor of key-based access.',
+          'Review /var/log/auth.log for any successful logins during the burst window.',
+        ],
+      },
+      {
+        id: 'ALT-1005',
+        timestamp: '2026-12-23 11:48:33',
+        hourBucket: '11:00',
+        srcIp: '203.0.113.112',
+        srcPort: 49210,
+        dstIp: '192.168.10.55',
+        dstPort: 21,
+        protocol: 'TCP',
+        attackType: 'FTP-Patator',
+        severity: 'High',
+        confidence: 86.4,
+        status: 'Pending',
+        flowFeatures: {
+          flowDurationMs: 15220,
+          totalFwdPackets: 310,
+          totalBwdPackets: 295,
+          flowBytesPerSec: 19800,
+          flowPacketsPerSec: 39.7,
+          synFlagCount: 14,
+          ackFlagCount: 580,
+          packetLengthMean: 82.6,
+          avgPacketSize: 88.4,
+        },
+        agentAnalysis: 'High-frequency FTP control channel connections on port 21 from an untrusted public address indicate automated credential guessing against the legacy file transfer service.',
+        mitre: [
+          { tactic: 'Credential Access', id: 'T1110.001', name: 'Brute Force: Password Guessing', rationale: 'Repeated FTP USER/PASS commands trying common credential pairs.' },
+        ],
+        recommendedActions: [
+          'Block 203.0.113.112 on port 21 and restrict FTP access to internal VPN ranges.',
+          'Check whether anonymous FTP login is disabled on 192.168.10.55.',
+          'Plan migration of the host from plaintext FTP to SFTP.',
+        ],
+      },
+      {
+        id: 'ALT-1006',
+        timestamp: '2026-12-23 10:21:14',
+        hourBucket: '10:00',
+        srcIp: '192.168.10.104',
+        srcPort: 58412,
+        dstIp: '10.0.10.0',
+        dstPort: 445,
+        protocol: 'TCP',
+        attackType: 'PortScan',
+        severity: 'Medium',
+        confidence: 95.1,
+        status: 'Pending',
+        flowFeatures: {
+          flowDurationMs: 620,
+          totalFwdPackets: 120,
+          totalBwdPackets: 4,
+          flowBytesPerSec: 14200,
+          flowPacketsPerSec: 200.0,
+          synFlagCount: 118,
+          ackFlagCount: 2,
+          packetLengthMean: 44.0,
+          avgPacketSize: 48.2,
+        },
+        agentAnalysis: 'Internal host 192.168.10.104 initiated rapid TCP SYN probes with near-zero backward packets across sequential ports. Pattern indicates internal reconnaissance or misconfigured vulnerability scanner.',
+        mitre: [
+          { tactic: 'Discovery', id: 'T1046', name: 'Network Service Discovery', rationale: 'Systematic probing of internal TCP ports to map running services.' },
+        ],
+        recommendedActions: [
+          'Verify whether 192.168.10.104 is an authorized IT scanner.',
+          'If unauthorized, isolate endpoint VLAN and run an EDR malware scan.',
+          'Inspect DHCP lease logs to identify the assigned user or asset.',
+        ],
+      },
+      {
+        id: 'ALT-1007',
+        timestamp: '2026-12-23 09:42:59',
+        hourBucket: '09:00',
+        srcIp: '192.0.2.201',
+        srcPort: 50911,
+        dstIp: '172.16.0.18',
+        dstPort: 8080,
+        protocol: 'TCP',
+        attackType: 'Web Attack - XSS',
+        severity: 'Medium',
+        confidence: 81.9,
+        status: 'Pending',
+        flowFeatures: {
+          flowDurationMs: 2140,
+          totalFwdPackets: 32,
+          totalBwdPackets: 28,
+          flowBytesPerSec: 26300,
+          flowPacketsPerSec: 28.0,
+          synFlagCount: 1,
+          ackFlagCount: 58,
+          packetLengthMean: 288.2,
+          avgPacketSize: 304.9,
+        },
+        agentAnalysis: 'Detected suspicious script-like payload structures hitting the internal portal on port 8080. Likely reflected Cross-Site Scripting probing.',
+        mitre: [
+          { tactic: 'Initial Access', id: 'T1190', name: 'Exploit Public-Facing Application', rationale: 'Attempting to inject malicious client-side JavaScript into rendered web responses.' },
+        ],
+        recommendedActions: [
+          'Confirm Content-Security-Policy headers and HTML output encoding on port 8080 app.',
+          'Inspect proxy logs for encoded <script> or event-handler payloads from 192.0.2.201.',
+          'Add temporary WAF rule blocking the offending signature.',
+        ],
+      },
+      {
+        id: 'ALT-1008',
+        timestamp: '2026-12-23 08:19:40',
+        hourBucket: '08:00',
+        srcIp: '10.0.10.77',
+        srcPort: 61420,
+        dstIp: '203.0.113.250',
+        dstPort: 443,
+        protocol: 'TCP',
+        attackType: 'Bot',
+        severity: 'High',
+        confidence: 88.3,
+        status: 'Pending',
+        flowFeatures: {
+          flowDurationMs: 31200,
+          totalFwdPackets: 152,
+          totalBwdPackets: 148,
+          flowBytesPerSec: 9420,
+          flowPacketsPerSec: 9.6,
+          synFlagCount: 3,
+          ackFlagCount: 292,
+          packetLengthMean: 118.5,
+          avgPacketSize: 124.0,
+        },
+        agentAnalysis: 'Periodic low-volume TLS beaconing observed between workstation 10.0.10.77 and uncategorized external host 203.0.113.250, consistent with Command-and-Control check-in intervals.',
+        mitre: [
+          { tactic: 'Command and Control', id: 'T1071.001', name: 'Application Layer Protocol: Web Protocols', rationale: 'Encrypted HTTPS beaconing used to blend C2 traffic with standard web browsing.' },
+        ],
+        recommendedActions: [
+          'Check DNS resolution history and domain reputation for 203.0.113.250.',
+          'Capture running process tree on 10.0.10.77 via EDR.',
+          'Prepare endpoint isolation if unauthorized persistence is confirmed.',
+        ],
+      },
+      {
+        id: 'ALT-1009',
+        timestamp: '2026-12-23 07:05:18',
+        hourBucket: '07:00',
+        srcIp: '10.0.10.33',
+        srcPort: 54110,
+        dstIp: '198.51.100.5',
+        dstPort: 443,
+        protocol: 'TCP',
+        attackType: 'Benign',
+        severity: 'Low',
+        confidence: 64.8,
+        status: 'Pending',
+        flowFeatures: {
+          flowDurationMs: 4410,
+          totalFwdPackets: 24,
+          totalBwdPackets: 26,
+          flowBytesPerSec: 15200,
+          flowPacketsPerSec: 11.3,
+          synFlagCount: 1,
+          ackFlagCount: 48,
+          packetLengthMean: 412.6,
+          avgPacketSize: 429.0,
+        },
+        agentAnalysis: 'Traffic profile matches routine outbound HTTPS session with balanced packet flow and clean TLS handshake. Borderline confidence triggered manual review.',
+        mitre: [
+          { tactic: 'None', id: 'N/A', name: 'No Malicious Technique Mapped', rationale: 'Normal baseline traffic with no intrusion indicators.' },
+        ],
+        recommendedActions: [
+          'Verify destination IP belongs to an approved SaaS vendor.',
+          'Mark as False Positive if traffic matches expected user behavior.',
+        ],
+      },
+
+      // 6 Pre-Reviewed Alerts (Populates Reports / History immediately)
+      {
+        id: 'ALT-0998',
+        timestamp: '2026-12-23 05:44:12',
+        hourBucket: '05:00',
+        srcIp: '192.0.2.15',
+        srcPort: 47812,
+        dstIp: '10.0.10.25',
+        dstPort: 80,
+        protocol: 'TCP',
+        attackType: 'DoS GoldenEye',
+        severity: 'Critical',
+        confidence: 96.8,
+        status: 'Confirmed Threat',
+        flowFeatures: {
+          flowDurationMs: 14800,
+          totalFwdPackets: 2640,
+          totalBwdPackets: 220,
+          flowBytesPerSec: 1210400,
+          flowPacketsPerSec: 193.2,
+          synFlagCount: 640,
+          ackFlagCount: 2100,
+          packetLengthMean: 186.2,
+          avgPacketSize: 198.4,
+        },
+        agentAnalysis: 'Sustained HTTP Keep-Alive exhaustion attack targeting 10.0.10.25 with abnormal connection durations and high request density consistent with DoS GoldenEye.',
+        mitre: [
+          { tactic: 'Impact', id: 'T1498', name: 'Network Denial of Service', rationale: 'Exhausting HTTP worker sockets using persistent malformed Keep-Alive connections.' },
+        ],
+        recommendedActions: [
+          'Block 192.0.2.15 at perimeter firewall.',
+          'Tune HTTP Keep-Alive timeout on reverse proxy from 65s to 10s.',
+        ],
+        review: {
+          reportId: 'RPT-2041',
+          decision: 'Confirmed Threat',
+          analyst: 'Nadia Hassan',
+          reviewedAt: '2026-12-23 05:58:09',
+          notes: 'Confirmed active HTTP socket exhaustion. Blocked 192.0.2.15 under ticket INC-8841 and lowered proxy Keep-Alive timeout.',
+        },
+      },
+      {
+        id: 'ALT-0997',
+        timestamp: '2026-12-23 03:27:49',
+        hourBucket: '03:00',
+        srcIp: '203.0.113.64',
+        srcPort: 41290,
+        dstIp: '172.16.0.40',
+        dstPort: 22,
+        protocol: 'TCP',
+        attackType: 'SSH-Patator',
+        severity: 'High',
+        confidence: 93.4,
+        status: 'Confirmed Threat',
+        flowFeatures: {
+          flowDurationMs: 22100,
+          totalFwdPackets: 510,
+          totalBwdPackets: 492,
+          flowBytesPerSec: 31400,
+          flowPacketsPerSec: 45.3,
+          synFlagCount: 22,
+          ackFlagCount: 980,
+          packetLengthMean: 94.8,
+          avgPacketSize: 100.2,
+        },
+        agentAnalysis: 'Automated SSH password spraying sequence detected against jump host 172.16.0.40 with 19 failed root login attempts in 22 seconds.',
+        mitre: [
+          { tactic: 'Credential Access', id: 'T1110.001', name: 'Brute Force: Password Guessing', rationale: 'Sequential credential attempts over TCP port 22.' },
+        ],
+        recommendedActions: [
+          'Apply perimeter block for 203.0.113.64.',
+          'Rotate SSH keys if any privileged session overlapped.',
+        ],
+        review: {
+          reportId: 'RPT-2040',
+          decision: 'Confirmed Threat',
+          analyst: 'Omar Khaled',
+          reviewedAt: '2026-12-23 03:41:22',
+          notes: 'Validated 19 failed root logins in auth.log. Added permanent ACL deny rule and confirmed no compromise.',
+        },
+      },
+      {
+        id: 'ALT-0996',
+        timestamp: '2026-12-23 01:15:03',
+        hourBucket: '01:00',
+        srcIp: '198.51.100.144',
+        srcPort: 56218,
+        dstIp: '192.168.10.22',
+        dstPort: 80,
+        protocol: 'TCP',
+        attackType: 'DDoS',
+        severity: 'Critical',
+        confidence: 97.1,
+        status: 'Confirmed Threat',
+        flowFeatures: {
+          flowDurationMs: 11300,
+          totalFwdPackets: 3920,
+          totalBwdPackets: 98,
+          flowBytesPerSec: 1584200,
+          flowPacketsPerSec: 355.5,
+          synFlagCount: 1180,
+          ackFlagCount: 2620,
+          packetLengthMean: 132.1,
+          avgPacketSize: 139.0,
+        },
+        agentAnalysis: 'Volumetric DDoS burst targeting edge web asset 192.168.10.22 with severe packet asymmetry and elevated SYN counts.',
+        mitre: [
+          { tactic: 'Impact', id: 'T1498', name: 'Network Denial of Service', rationale: 'Flooding TCP port 80 to degrade service availability.' },
+        ],
+        recommendedActions: [
+          'Enable upstream scrubbing rule and drop offending subnet.',
+          'Monitor service latency for 30 minutes post-mitigation.',
+        ],
+        review: {
+          reportId: 'RPT-2039',
+          decision: 'Confirmed Threat',
+          analyst: 'Nadia Hassan',
+          reviewedAt: '2026-12-23 01:29:45',
+          notes: 'DDoS mitigation activated automatically via CDN rule after manual confirmation. Latency normalized within 4 minutes.',
+        },
+      },
+      {
+        id: 'ALT-0995',
+        timestamp: '2026-12-22 22:50:11',
+        hourBucket: '22:00',
+        srcIp: '192.168.10.200',
+        srcPort: 50002,
+        dstIp: '10.0.10.0',
+        dstPort: 443,
+        protocol: 'TCP',
+        attackType: 'PortScan',
+        severity: 'Medium',
+        confidence: 84.6,
+        status: 'False Positive',
+        flowFeatures: {
+          flowDurationMs: 1850,
+          totalFwdPackets: 95,
+          totalBwdPackets: 42,
+          flowBytesPerSec: 21500,
+          flowPacketsPerSec: 74.1,
+          synFlagCount: 48,
+          ackFlagCount: 84,
+          packetLengthMean: 62.4,
+          avgPacketSize: 66.8,
+        },
+        agentAnalysis: 'Sequential port discovery signature originating from internal subnet 192.168.10.200 targeting internal servers.',
+        mitre: [
+          { tactic: 'Discovery', id: 'T1046', name: 'Network Service Discovery', rationale: 'Active port probing across internal VLAN.' },
+        ],
+        recommendedActions: [
+          'Confirm asset role in CMDB before blocking.',
+          'Whitelist authorized vulnerability scanners if scheduled.',
+        ],
+        review: {
+          reportId: 'RPT-2038',
+          decision: 'False Positive',
+          analyst: 'Youssef Adel',
+          reviewedAt: '2026-12-22 23:06:30',
+          notes: '192.168.10.200 is the scheduled Nessus vulnerability scanner running the approved weekly maintenance window.',
+        },
+      },
+      {
+        id: 'ALT-0994',
+        timestamp: '2026-12-22 20:14:28',
+        hourBucket: '20:00',
+        srcIp: '10.0.10.18',
+        srcPort: 59021,
+        dstIp: '192.0.2.90',
+        dstPort: 443,
+        protocol: 'TCP',
+        attackType: 'Benign',
+        severity: 'Low',
+        confidence: 58.2,
+        status: 'False Positive',
+        flowFeatures: {
+          flowDurationMs: 3200,
+          totalFwdPackets: 18,
+          totalBwdPackets: 22,
+          flowBytesPerSec: 12400,
+          flowPacketsPerSec: 12.5,
+          synFlagCount: 1,
+          ackFlagCount: 38,
+          packetLengthMean: 398.0,
+          avgPacketSize: 410.5,
+        },
+        agentAnalysis: 'Low-confidence anomaly caused by slightly larger outbound backup packet frames over standard HTTPS.',
+        mitre: [
+          { tactic: 'None', id: 'N/A', name: 'No Malicious Technique Mapped', rationale: 'Matches approved encrypted cloud backup traffic.' },
+        ],
+        recommendedActions: [
+          'Confirm backup job schedule and dismiss if expected.',
+        ],
+        review: {
+          reportId: 'RPT-2037',
+          decision: 'False Positive',
+          analyst: 'SOC Analyst',
+          reviewedAt: '2026-12-22 20:32:04',
+          notes: 'Verified automated nightly backup transfer to approved cloud storage endpoint. No threat observed.',
+        },
+      },
+      {
+        id: 'ALT-0993',
+        timestamp: '2026-12-22 18:03:54',
+        hourBucket: '18:00',
+        srcIp: '10.0.10.91',
+        srcPort: 63210,
+        dstIp: '198.51.100.211',
+        dstPort: 443,
+        protocol: 'TCP',
+        attackType: 'Bot',
+        severity: 'High',
+        confidence: 90.8,
+        status: 'Escalated',
+        flowFeatures: {
+          flowDurationMs: 42500,
+          totalFwdPackets: 210,
+          totalBwdPackets: 198,
+          flowBytesPerSec: 10850,
+          flowPacketsPerSec: 9.6,
+          synFlagCount: 4,
+          ackFlagCount: 396,
+          packetLengthMean: 122.4,
+          avgPacketSize: 129.1,
+        },
+        agentAnalysis: 'Consistent 60-second heartbeat intervals between finance workstation 10.0.10.91 and newly registered domain hosted on 198.51.100.211.',
+        mitre: [
+          { tactic: 'Command and Control', id: 'T1071.001', name: 'Application Layer Protocol: Web Protocols', rationale: 'Covert HTTPS beaconing matching known botnet command intervals.' },
+        ],
+        recommendedActions: [
+          'Escalate immediately to Tier-2 Incident Response.',
+          'Preserve volatile memory and restrict outbound access from 10.0.10.91.',
+        ],
+        review: {
+          reportId: 'RPT-2036',
+          decision: 'Escalated',
+          analyst: 'Omar Khaled',
+          reviewedAt: '2026-12-22 18:22:17',
+          notes: 'Escalated to Tier-2 IR team under case IR-519 for endpoint memory acquisition and malware reverse engineering.',
+        },
+      },
+    ];
+
+    // =========================================================================
+    // 2. APPLICATION STATE & CONSTANTS
+    // =========================================================================
+    const state = {
+      alerts: JSON.parse(JSON.stringify(initialAlerts)),
+      activeScreen: 'overview',
+      selectedAlertId: 'ALT-1001',
+      selectedReportId: 'RPT-2041',
+      pendingDecisionSelection: null,
+      activeReportTab: 'readable',
+      alertSeq: 1010,
+      reportSeq: 2042,
+      charts: {
+        attackTypes: null,
+        severity: null,
+        timeline: null,
+      },
+    };
+
+    const SEV_ORDER = { Critical: 4, High: 3, Medium: 2, Low: 1 };
+    const SEV_COLORS = {
+      Critical: '#EF4444',
+      High: '#F97316',
+      Medium: '#EAB308',
+      Low: '#22C55E',
+    };
+    const STATUS_COLORS = {
+      'Pending': '#38BDF8',
+      'Under Review': '#38BDF8',
+      'Confirmed Threat': '#22C55E',
+      'False Positive': '#94A3B8',
+      'Escalated': '#A855F7',
+    };
+
+    const PAGE_META = {
+      overview: {
+        title: 'Overview Dashboard',
+        subtitle: 'Real-time intrusion alert summary, ML classification breakdown, and urgent triage queue.',
+      },
+      queue: {
+        title: 'Alerts Queue',
+        subtitle: 'Search, filter, and ingest CICIDS2017 network intrusion alerts for analyst review.',
+      },
+      investigation: {
+        title: 'Investigation & HITL Review',
+        subtitle: 'Inspect flow features, AI Agent analysis, MITRE ATT&CK mapping, and record human decisions.',
+      },
+      reports: {
+        title: 'Reports / History',
+        subtitle: 'Archive of reviewed incidents with executive readable reports and validated JSON export.',
+      },
+    };
+
+    // =========================================================================
+    // 3. HELPER FUNCTIONS
+    // =========================================================================
+    function hexToRgba(hex, alpha) {
+      const clean = hex.replace('#', '');
+      const r = parseInt(clean.substring(0, 2), 16);
+      const g = parseInt(clean.substring(2, 4), 16);
+      const b = parseInt(clean.substring(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function severityBadge(sev) {
+      const color = SEV_COLORS[sev] || '#94A3B8';
+      return `<span class="badge-pill" style="color:${color};background:${hexToRgba(color, 0.14)};border-color:${hexToRgba(color, 0.35)};">${escapeHtml(sev)}</span>`;
+    }
+
+    function statusBadge(status) {
+      const color = STATUS_COLORS[status] || '#94A3B8';
+      return `<span class="badge-pill" style="color:${color};background:${hexToRgba(color, 0.14)};border-color:${hexToRgba(color, 0.35)};">${escapeHtml(status)}</span>`;
+    }
+
+    function confidenceBar(conf) {
+      const color = conf >= 90 ? '#EF4444' : conf >= 80 ? '#F97316' : conf >= 65 ? '#EAB308' : '#22C55E';
+      return `
+        <div class="flex items-center gap-2 min-w-[95px]">
+          <div class="flex-1 h-1.5 rounded-full bg-bgMain border border-borderSubtle overflow-hidden">
+            <div class="h-full rounded-full" style="width:${conf}%;background:${color};"></div>
+          </div>
+          <span class="font-mono text-xs text-textPrimary w-11 text-right">${conf.toFixed(1)}%</span>
+        </div>`;
+    }
+
+    function formatNowTimestamp() {
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function getReviewedAlerts() {
+      return state.alerts
+        .filter((a) => a.review)
+        .sort((a, b) => (b.review.reviewedAt || '').localeCompare(a.review.reviewedAt || ''));
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toastContainer');
+      const colors = {
+        info: { border: '#38BDF8', dot: '#38BDF8' },
+        success: { border: '#22C55E', dot: '#22C55E' },
+        warning: { border: '#EAB308', dot: '#EAB308' },
+        error: { border: '#EF4444', dot: '#EF4444' },
+        escalate: { border: '#A855F7', dot: '#A855F7' },
+      };
+      const c = colors[type] || colors.info;
+      const toast = document.createElement('div');
+      toast.className = 'toast-item bg-bgCard border rounded-lg px-4 py-3 text-xs text-textPrimary shadow-lg flex items-center gap-2.5';
+      toast.style.borderColor = hexToRgba(c.border, 0.55);
+      toast.innerHTML = `<span class="w-2 h-2 rounded-full shrink-0" style="background:${c.dot};"></span><span>${escapeHtml(message)}</span>`;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => toast.remove(), 260);
+      }, 3200);
+    }
+
+    function buildReportPayload(alert) {
+      return {
+        report_id: alert.review.reportId,
+        alert_id: alert.id,
+        reviewed_at: alert.review.reviewedAt,
+        analyst: alert.review.analyst,
+        ml_prediction: {
+          classifier: 'XGBoost v2.1',
+          attack_type: alert.attackType,
+          severity: alert.severity,
+          confidence_percent: alert.confidence,
+        },
+        network_endpoint: {
+          source: `${alert.srcIp}:${alert.srcPort}`,
+          destination: `${alert.dstIp}:${alert.dstPort}`,
+          protocol: alert.protocol,
+          timestamp: alert.timestamp,
+        },
+        flow_features: {
+          flow_duration_ms: alert.flowFeatures.flowDurationMs,
+          total_fwd_packets: alert.flowFeatures.totalFwdPackets,
+          total_bwd_packets: alert.flowFeatures.totalBwdPackets,
+          flow_bytes_per_sec: alert.flowFeatures.flowBytesPerSec,
+          flow_packets_per_sec: alert.flowFeatures.flowPacketsPerSec,
+          syn_flag_count: alert.flowFeatures.synFlagCount,
+          ack_flag_count: alert.flowFeatures.ackFlagCount,
+          packet_length_mean: alert.flowFeatures.packetLengthMean,
+          avg_packet_size: alert.flowFeatures.avgPacketSize,
+        },
+        agent_analysis: alert.agentAnalysis,
+        mitre_attack: alert.mitre,
+        recommended_actions: alert.recommendedActions,
+        hitl_decision: alert.review.decision,
+        analyst_notes: alert.review.notes,
+      };
+    }
+
+    function syntaxHighlightJson(obj) {
+      const json = JSON.stringify(obj, null, 2);
+      return json
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, (match) => {
+          let cls = 'json-num';
+          if (/^"/.test(match)) {
+            cls = /:$/.test(match) ? 'json-key' : 'json-str';
+          } else if (/true|false/.test(match)) {
+            cls = 'json-bool';
+          } else if (/null/.test(match)) {
+            cls = 'json-null';
+          }
+          return `<span class="${cls}">${match}</span>`;
+        });
+    }
+
+    // =========================================================================
+    // 4. NAVIGATION & SIDEBAR BADGES
+    // =========================================================================
+    function updateSidebarBadges() {
+      const pendingCount = state.alerts.filter((a) => a.status === 'Pending' || a.status === 'Under Review').length;
+      const reportsCount = getReviewedAlerts().length;
+      document.getElementById('navPendingBadge').textContent = pendingCount;
+      document.getElementById('navReportsBadge').textContent = reportsCount;
+    }
+
+    function navigateTo(screen, options = {}) {
+      state.activeScreen = screen;
+      if (options.alertId) state.selectedAlertId = options.alertId;
+      if (options.reportId) state.selectedReportId = options.reportId;
+
+      document.querySelectorAll('.nav-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.target === screen);
+      });
+      document.querySelectorAll('.screen-view').forEach((sec) => {
+        sec.classList.toggle('active', sec.id === `screen-${screen}`);
+      });
+
+      const meta = PAGE_META[screen];
+      document.getElementById('pageTitle').textContent = meta.title;
+      document.getElementById('pageSubtitle').textContent = meta.subtitle;
+
+      // Close mobile sidebar
+      document.getElementById('sidebar').classList.add('-translate-x-full');
+      document.getElementById('sidebarBackdrop').classList.add('hidden');
+
+      // Render active view
+      if (screen === 'overview') renderOverview();
+      if (screen === 'queue') renderQueue();
+      if (screen === 'investigation') renderInvestigation();
+      if (screen === 'reports') renderReports();
+
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // =========================================================================
+    // 5. SCREEN 1: OVERVIEW DASHBOARD
+    // =========================================================================
+    function renderOverview() {
+      const total = state.alerts.length;
+      const pending = state.alerts.filter((a) => a.status === 'Pending' || a.status === 'Under Review').length;
+      const critHigh = state.alerts.filter((a) => a.severity === 'Critical' || a.severity === 'High').length;
+      const confirmed = state.alerts.filter((a) => a.status === 'Confirmed Threat').length;
+      const falsePos = state.alerts.filter((a) => a.status === 'False Positive').length;
+
+      document.getElementById('kpiTotal').textContent = total;
+      document.getElementById('kpiPending').textContent = pending;
+      document.getElementById('kpiCritHigh').textContent = critHigh;
+      document.getElementById('kpiConfirmed').textContent = confirmed;
+      document.getElementById('kpiFalsePos').textContent = falsePos;
+
+      renderOverviewCharts();
+      renderUrgentAlertsTable();
+    }
+
+    function renderOverviewCharts() {
+      // 1. Attack Type Distribution
+      const attackCounts = {};
+      state.alerts.forEach((a) => {
+        attackCounts[a.attackType] = (attackCounts[a.attackType] || 0) + 1;
+      });
+      const sortedAttacks = Object.entries(attackCounts).sort((a, b) => b[1] - a[1]);
+      const attackLabels = sortedAttacks.map(([k]) => k);
+      const attackValues = sortedAttacks.map(([, v]) => v);
+
+      if (state.charts.attackTypes) state.charts.attackTypes.destroy();
+      state.charts.attackTypes = new Chart(document.getElementById('chartAttackTypes'), {
+        type: 'bar',
+        data: {
+          labels: attackLabels,
+          datasets: [{
+            label: 'Alerts',
+            data: attackValues,
+            backgroundColor: 'rgba(56, 189, 248, 0.72)',
+            hoverBackgroundColor: '#38BDF8',
+            borderRadius: 5,
+            barThickness: 16,
+          }],
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#1E2536',
+              borderColor: '#262D3D',
+              borderWidth: 1,
+              titleColor: '#F1F5F9',
+              bodyColor: '#94A3B8',
+            },
+          },
+          scales: {
+            x: {
+              beginAtZero: true,
+              ticks: { color: '#94A3B8', stepSize: 1, font: { family: 'JetBrains Mono', size: 11 } },
+              grid: { color: '#262D3D' },
+            },
+            y: {
+              ticks: { color: '#F1F5F9', font: { family: 'Inter', size: 11 } },
+              grid: { display: false },
+            },
+          },
+        },
+      });
+
+      // 2. Severity Breakdown Doughnut
+      const sevOrder = ['Critical', 'High', 'Medium', 'Low'];
+      const sevCounts = sevOrder.map((s) => state.alerts.filter((a) => a.severity === s).length);
+      document.getElementById('severityCenterTotal').textContent = state.alerts.length;
+
+      if (state.charts.severity) state.charts.severity.destroy();
+      state.charts.severity = new Chart(document.getElementById('chartSeverity'), {
+        type: 'doughnut',
+        data: {
+          labels: sevOrder,
+          datasets: [{
+            data: sevCounts,
+            backgroundColor: ['#EF4444', '#F97316', '#EAB308', '#22C55E'],
+            borderColor: '#161B26',
+            borderWidth: 3,
+            hoverOffset: 4,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '70%',
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#1E2536',
+              borderColor: '#262D3D',
+              borderWidth: 1,
+              titleColor: '#F1F5F9',
+              bodyColor: '#94A3B8',
+            },
+          },
+        },
+      });
+
+      document.getElementById('severityLegend').innerHTML = sevOrder.map((s, i) => `
+        <div class="flex items-center justify-between px-1.5 py-0.5">
+          <span class="flex items-center gap-1.5 text-textSecondary">
+            <span class="w-2.5 h-2.5 rounded-full" style="background:${SEV_COLORS[s]};"></span>
+            ${s}
+          </span>
+          <span class="font-mono text-textPrimary font-semibold">${sevCounts[i]}</span>
+        </div>
+      `).join('');
+
+      // 3. Alert Volume Timeline
+      const buckets = ['00:00', '03:00', '06:00', '09:00', '12:00', '15:00', '18:00', '21:00'];
+      const bucketMap = {
+        '00:00': 0, '03:00': 0, '06:00': 0, '09:00': 0,
+        '12:00': 0, '15:00': 0, '18:00': 0, '21:00': 0,
+      };
+      state.alerts.forEach((a) => {
+        const hr = parseInt((a.hourBucket || '12:00').split(':')[0], 10);
+        const snapped = `${String(Math.floor(hr / 3) * 3).padStart(2, '0')}:00`;
+        bucketMap[snapped] = (bucketMap[snapped] || 0) + 1;
+      });
+
+      if (state.charts.timeline) state.charts.timeline.destroy();
+      const ctx = document.getElementById('chartTimeline').getContext('2d');
+      const grad = ctx.createLinearGradient(0, 0, 0, 240);
+      grad.addColorStop(0, 'rgba(56, 189, 248, 0.35)');
+      grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+
+      state.charts.timeline = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: buckets,
+          datasets: [{
+            label: 'Alerts',
+            data: buckets.map((b) => bucketMap[b]),
+            borderColor: '#38BDF8',
+            backgroundColor: grad,
+            borderWidth: 2,
+            fill: true,
+            tension: 0.35,
+            pointRadius: 3.5,
+            pointBackgroundColor: '#0E1117',
+            pointBorderColor: '#38BDF8',
+            pointBorderWidth: 2,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#1E2536',
+              borderColor: '#262D3D',
+              borderWidth: 1,
+              titleColor: '#F1F5F9',
+              bodyColor: '#94A3B8',
+            },
+          },
+          scales: {
+            x: {
+              ticks: { color: '#94A3B8', font: { family: 'JetBrains Mono', size: 11 } },
+              grid: { color: 'rgba(38, 45, 61, 0.5)' },
+            },
+            y: {
+              beginAtZero: true,
+              ticks: { color: '#94A3B8', stepSize: 1, font: { family: 'JetBrains Mono', size: 11 } },
+              grid: { color: '#262D3D' },
+            },
+          },
+        },
+      });
+    }
+
+    function renderUrgentAlertsTable() {
+      const urgent = state.alerts
+        .filter((a) => a.status === 'Pending' || a.status === 'Under Review')
+        .sort((a, b) => (SEV_ORDER[b.severity] - SEV_ORDER[a.severity]) || b.confidence - a.confidence)
+        .slice(0, 6);
+
+      const tbody = document.getElementById('urgentAlertsBody');
+      if (urgent.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="px-5 py-8 text-center text-xs text-textSecondary">All alerts have been reviewed! Great work.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = urgent.map((a) => `
+        <tr class="hover:bg-bgHover transition cursor-pointer" data-open-alert="${a.id}">
+          <td class="px-5 py-3 font-mono text-xs font-semibold text-accent">${escapeHtml(a.id)}</td>
+          <td class="px-4 py-3 font-mono text-xs text-textSecondary whitespace-nowrap">${escapeHtml(a.timestamp)}</td>
+          <td class="px-4 py-3 font-mono text-xs text-textPrimary">${escapeHtml(a.srcIp)}</td>
+          <td class="px-4 py-3 text-xs font-medium text-textPrimary">${escapeHtml(a.attackType)}</td>
+          <td class="px-4 py-3">${severityBadge(a.severity)}</td>
+          <td class="px-4 py-3">${confidenceBar(a.confidence)}</td>
+          <td class="px-4 py-3">${statusBadge(a.status)}</td>
+          <td class="px-5 py-3 text-right">
+            <button class="px-3 py-1 rounded-md bg-accent/15 hover:bg-accent/25 border border-accent/35 text-accent text-xs font-medium transition" data-open-alert="${a.id}">
+              Investigate
+            </button>
+          </td>
+        </tr>
+      `).join('');
+
+      tbody.querySelectorAll('[data-open-alert]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          navigateTo('investigation', { alertId: el.dataset.openAlert });
+        });
+      });
+    }
+
+    // =========================================================================
+    // 6. SCREEN 2: ALERTS QUEUE
+    // =========================================================================
+    function populateAttackTypeFilter() {
+      const sel = document.getElementById('queueAttackType');
+      const current = sel.value;
+      const types = [...new Set(state.alerts.map((a) => a.attackType))].sort();
+      sel.innerHTML = `<option value="All">All Attack Types</option>` + types.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+      if (types.includes(current)) sel.value = current;
+    }
+
+    function renderQueue() {
+      populateAttackTypeFilter();
+      const q = document.getElementById('queueSearch').value.trim().toLowerCase();
+      const sev = document.getElementById('queueSeverity').value;
+      const status = document.getElementById('queueStatus').value;
+      const atk = document.getElementById('queueAttackType').value;
+      const minConf = parseInt(document.getElementById('queueMinConf').value, 10);
+      document.getElementById('queueMinConfVal').textContent = `${minConf}%`;
+
+      const filtered = state.alerts.filter((a) => {
+        const matchText = !q ||
+          a.id.toLowerCase().includes(q) ||
+          a.srcIp.toLowerCase().includes(q) ||
+          a.dstIp.toLowerCase().includes(q) ||
+          a.attackType.toLowerCase().includes(q);
+        const matchSev = sev === 'All' || a.severity === sev;
+        const matchStatus = status === 'All' || a.status === status;
+        const matchAtk = atk === 'All' || a.attackType === atk;
+        const matchConf = a.confidence >= minConf;
+        return matchText && matchSev && matchStatus && matchAtk && matchConf;
+      });
+
+      document.getElementById('queueCounter').textContent = `Showing ${filtered.length} of ${state.alerts.length} alerts`;
+      const tbody = document.getElementById('queueTableBody');
+      const emptyEl = document.getElementById('queueEmptyState');
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '';
+        emptyEl.classList.remove('hidden');
+        return;
+      }
+
+      emptyEl.classList.add('hidden');
+      tbody.innerHTML = filtered.map((a) => `
+        <tr class="hover:bg-bgHover transition cursor-pointer" data-open-alert="${a.id}">
+          <td class="px-4 py-3 font-mono text-xs font-semibold text-accent whitespace-nowrap">${escapeHtml(a.id)}</td>
+          <td class="px-4 py-3 font-mono text-xs text-textSecondary whitespace-nowrap">${escapeHtml(a.timestamp)}</td>
+          <td class="px-4 py-3 font-mono text-xs text-textPrimary whitespace-nowrap">${escapeHtml(a.srcIp)}</td>
+          <td class="px-4 py-3 font-mono text-xs text-textSecondary whitespace-nowrap">${escapeHtml(a.dstIp)}</td>
+          <td class="px-4 py-3 text-xs font-medium text-textPrimary whitespace-nowrap">${escapeHtml(a.attackType)}</td>
+          <td class="px-4 py-3">${confidenceBar(a.confidence)}</td>
+          <td class="px-4 py-3">${severityBadge(a.severity)}</td>
+          <td class="px-4 py-3">${statusBadge(a.status)}</td>
+          <td class="px-4 py-3 text-right">
+            <button class="px-3 py-1 rounded-md bg-accent/15 hover:bg-accent/25 border border-accent/35 text-accent text-xs font-medium transition" data-open-alert="${a.id}">
+              Investigate
+            </button>
+          </td>
+        </tr>
+      `).join('');
+
+      tbody.querySelectorAll('[data-open-alert]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          navigateTo('investigation', { alertId: el.dataset.openAlert });
+        });
+      });
+    }
+
+    function createSyntheticAlert(overrides = {}) {
+      const templates = [
+        { attackType: 'DDoS', severity: 'Critical', dstPort: 80, mitre: { tactic: 'Impact', id: 'T1498', name: 'Network Denial of Service', rationale: 'High-rate volumetric flood targeting web edge.' } },
+        { attackType: 'PortScan', severity: 'Medium', dstPort: 445, mitre: { tactic: 'Discovery', id: 'T1046', name: 'Network Service Discovery', rationale: 'Rapid SYN probing across internal hosts.' } },
+        { attackType: 'SSH-Patator', severity: 'High', dstPort: 22, mitre: { tactic: 'Credential Access', id: 'T1110.001', name: 'Brute Force: Password Guessing', rationale: 'Sequential SSH password guessing attempts.' } },
+        { attackType: 'Web Attack - SQL Injection', severity: 'Critical', dstPort: 443, mitre: { tactic: 'Initial Access', id: 'T1190', name: 'Exploit Public-Facing Application', rationale: 'Malformed SQL payload patterns detected in HTTP flow.' } },
+        { attackType: 'Bot', severity: 'High', dstPort: 443, mitre: { tactic: 'Command and Control', id: 'T1071.001', name: 'Application Layer Protocol: Web Protocols', rationale: 'Periodic HTTPS beaconing to unverified external host.' } },
+      ];
+      const tpl = templates[Math.floor(Math.random() * templates.length)];
+      const ts = formatNowTimestamp();
+      const id = `ALT-${state.alertSeq++}`;
+      return {
+        id,
+        timestamp: ts,
+        hourBucket: `${ts.slice(11, 13)}:00`,
+        srcIp: `198.51.100.${Math.floor(Math.random() * 200) + 10}`,
+        srcPort: Math.floor(Math.random() * 20000) + 35000,
+        dstIp: `10.0.10.${Math.floor(Math.random() * 80) + 10}`,
+        dstPort: tpl.dstPort,
+        protocol: 'TCP',
+        attackType: overrides.attackType || tpl.attackType,
+        severity: overrides.severity || tpl.severity,
+        confidence: overrides.confidence || +(82 + Math.random() * 16).toFixed(1),
+        status: 'Pending',
+        flowFeatures: {
+          flowDurationMs: Math.floor(Math.random() * 18000) + 800,
+          totalFwdPackets: Math.floor(Math.random() * 2200) + 40,
+          totalBwdPackets: Math.floor(Math.random() * 350) + 10,
+          flowBytesPerSec: Math.floor(Math.random() * 900000) + 12000,
+          flowPacketsPerSec: +(Math.random() * 260 + 12).toFixed(1),
+          synFlagCount: Math.floor(Math.random() * 400) + 2,
+          ackFlagCount: Math.floor(Math.random() * 900) + 20,
+          packetLengthMean: +(Math.random() * 320 + 48).toFixed(1),
+          avgPacketSize: +(Math.random() * 340 + 54).toFixed(1),
+        },
+        agentAnalysis: `Simulated ingestion alert flagged by XGBoost v2.1. Network flow dynamics exhibit strong indicators of ${overrides.attackType || tpl.attackType} targeting internal infrastructure.`,
+        mitre: [tpl.mitre],
+        recommendedActions: [
+          'Validate source IP reputation and check firewall telemetry.',
+          'Correlate flow timestamps with EDR / web server logs.',
+          'Apply temporary rate limiting or containment if verified malicious.',
+        ],
+        ...overrides,
+      };
+    }
+
+    // =========================================================================
+    // 7. SCREEN 3: INVESTIGATION & HITL REVIEW
+    // =========================================================================
+    function renderInvestigation() {
+      const alert = state.alerts.find((a) => a.id === state.selectedAlertId) || state.alerts[0];
+      state.selectedAlertId = alert.id;
+
+      // Switcher dropdown
+      const switcher = document.getElementById('invSwitcher');
+      switcher.innerHTML = state.alerts
+        .map((a) => `<option value="${a.id}" ${a.id === alert.id ? 'selected' : ''}>${a.id} — ${a.attackType} (${a.severity})</option>`)
+        .join('');
+
+      document.getElementById('invAlertId').textContent = alert.id;
+      document.getElementById('invSeverityBadge').innerHTML = severityBadge(alert.severity);
+      document.getElementById('invStatusBadge').innerHTML = statusBadge(alert.status);
+
+      document.getElementById('invSrc').textContent = `${alert.srcIp}:${alert.srcPort}`;
+      document.getElementById('invDst').textContent = `${alert.dstIp}:${alert.dstPort}`;
+      document.getElementById('invProtocol').textContent = alert.protocol;
+      document.getElementById('invTimestamp').textContent = alert.timestamp;
+
+      document.getElementById('invAttackType').textContent = alert.attackType;
+      const confColor = alert.confidence >= 90 ? '#EF4444' : alert.confidence >= 80 ? '#F97316' : alert.confidence >= 65 ? '#EAB308' : '#22C55E';
+      document.getElementById('invConfText').textContent = `${alert.confidence.toFixed(1)}% Confidence`;
+      document.getElementById('invConfText').style.color = confColor;
+      const bar = document.getElementById('invConfBar');
+      bar.style.width = `${alert.confidence}%`;
+      bar.style.backgroundColor = confColor;
+
+      // Flow Features Grid
+      const ff = alert.flowFeatures;
+      const flowItems = [
+        ['Flow Duration (ms)', ff.flowDurationMs.toLocaleString()],
+        ['Total Fwd Packets', ff.totalFwdPackets.toLocaleString()],
+        ['Total Bwd Packets', ff.totalBwdPackets.toLocaleString()],
+        ['Flow Bytes/s', ff.flowBytesPerSec.toLocaleString()],
+        ['Flow Packets/s', ff.flowPacketsPerSec.toLocaleString()],
+        ['SYN Flag Count', ff.synFlagCount.toLocaleString()],
+        ['ACK Flag Count', ff.ackFlagCount.toLocaleString()],
+        ['Packet Length Mean', ff.packetLengthMean.toLocaleString()],
+        ['Avg Packet Size', ff.avgPacketSize.toLocaleString()],
+      ];
+      document.getElementById('invFlowGrid').innerHTML = flowItems.map(([label, val]) => `
+        <div class="rounded-lg bg-bgMain border border-borderSubtle p-3">
+          <div class="text-[11px] text-textSecondary mb-0.5">${label}</div>
+          <div class="font-mono text-sm font-semibold text-textPrimary">${val}</div>
+        </div>
+      `).join('');
+
+      document.getElementById('invAnalysis').textContent = alert.agentAnalysis;
+
+      // MITRE ATT&CK Cards
+      document.getElementById('invMitreList').innerHTML = alert.mitre.map((m) => `
+        <div class="rounded-lg bg-bgMain border border-borderSubtle p-3.5">
+          <div class="flex flex-wrap items-center gap-2 mb-1">
+            <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-accent/15 text-accent border border-accent/30">${escapeHtml(m.id)}</span>
+            <span class="text-xs font-semibold text-textPrimary">${escapeHtml(m.name)}</span>
+            <span class="text-[11px] text-textSecondary ml-auto">Tactic: ${escapeHtml(m.tactic)}</span>
+          </div>
+          <p class="text-xs text-textSecondary">${escapeHtml(m.rationale)}</p>
+        </div>
+      `).join('');
+
+      // Recommended Actions
+      document.getElementById('invActionsList').innerHTML = alert.recommendedActions.map((act) => `
+        <li class="flex items-start gap-2.5 rounded-lg bg-bgMain border border-borderSubtle px-3.5 py-2.5">
+          <span class="w-4 h-4 mt-0.5 rounded border border-accent/50 bg-accent/10 text-accent flex items-center justify-center shrink-0 text-[10px]">✓</span>
+          <span class="text-xs sm:text-sm text-textPrimary/90">${escapeHtml(act)}</span>
+        </li>
+      `).join('');
+
+      // HITL Panel State
+      const banner = document.getElementById('invReviewedBanner');
+      const viewReportBtn = document.getElementById('viewGeneratedReportBtn');
+      const notesEl = document.getElementById('invAnalystNotes');
+      const analystEl = document.getElementById('invAnalystName');
+
+      if (alert.review) {
+        const dColor = STATUS_COLORS[alert.review.decision] || '#94A3B8';
+        banner.classList.remove('hidden');
+        banner.style.borderColor = hexToRgba(dColor, 0.45);
+        banner.style.backgroundColor = hexToRgba(dColor, 0.08);
+        document.getElementById('invBannerBadge').innerHTML = statusBadge(alert.review.decision);
+        document.getElementById('invBannerAnalyst').textContent = alert.review.analyst;
+        document.getElementById('invBannerTime').textContent = alert.review.reviewedAt;
+        document.getElementById('invBannerNote').textContent = alert.review.notes ? `"${alert.review.notes}"` : '';
+        state.pendingDecisionSelection = alert.review.decision;
+        analystEl.value = alert.review.analyst;
+        notesEl.value = alert.review.notes || '';
+        viewReportBtn.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+        state.pendingDecisionSelection = null;
+        analystEl.value = 'SOC Analyst';
+        notesEl.value = '';
+        viewReportBtn.classList.add('hidden');
+      }
+      updateDecisionButtonStyles();
+    }
+
+    function updateDecisionButtonStyles() {
+      document.querySelectorAll('.decision-btn').forEach((btn) => {
+        btn.classList.remove('active-confirm', 'active-fp', 'active-escalate');
+        if (btn.dataset.decision === state.pendingDecisionSelection) {
+          if (btn.dataset.decision === 'Confirmed Threat') btn.classList.add('active-confirm');
+          if (btn.dataset.decision === 'False Positive') btn.classList.add('active-fp');
+          if (btn.dataset.decision === 'Escalated') btn.classList.add('active-escalate');
+        }
+      });
+    }
+
+    function saveHitlDecision() {
+      const alert = state.alerts.find((a) => a.id === state.selectedAlertId);
+      if (!alert) return;
+      if (!state.pendingDecisionSelection) {
+        showToast('Please select a disposition decision before saving.', 'warning');
+        return;
+      }
+
+      const analyst = document.getElementById('invAnalystName').value.trim() || 'SOC Analyst';
+      const notes = document.getElementById('invAnalystNotes').value.trim() || `Marked as ${state.pendingDecisionSelection} after analyst review.`;
+      const reportId = alert.review ? alert.review.reportId : `RPT-${state.reportSeq++}`;
+
+      alert.status = state.pendingDecisionSelection;
+      alert.review = {
+        reportId,
+        decision: state.pendingDecisionSelection,
+        analyst,
+        reviewedAt: formatNowTimestamp(),
+        notes,
+      };
+      state.selectedReportId = reportId;
+
+      updateSidebarBadges();
+      renderInvestigation();
+
+      const toastType = alert.status === 'Confirmed Threat' ? 'success' : alert.status === 'Escalated' ? 'escalate' : 'info';
+      showToast(`${alert.id} saved as ${alert.status} (${reportId})`, toastType);
+    }
+
+    // =========================================================================
+    // 8. SCREEN 4: REPORTS / HISTORY
+    // =========================================================================
+    function renderReports() {
+      const q = document.getElementById('reportSearch').value.trim().toLowerCase();
+      const decFilter = document.getElementById('reportDecisionFilter').value;
+      const sevFilter = document.getElementById('reportSeverityFilter').value;
+
+      const reviewed = getReviewedAlerts().filter((a) => {
+        const matchQ = !q ||
+          a.review.reportId.toLowerCase().includes(q) ||
+          a.id.toLowerCase().includes(q) ||
+          a.attackType.toLowerCase().includes(q) ||
+          a.srcIp.toLowerCase().includes(q) ||
+          (a.review.notes || '').toLowerCase().includes(q);
+        const matchDec = decFilter === 'All' || a.review.decision === decFilter;
+        const matchSev = sevFilter === 'All' || a.severity === sevFilter;
+        return matchQ && matchDec && matchSev;
+      });
+
+      document.getElementById('reportsListCount').textContent = reviewed.length;
+      const listEl = document.getElementById('reportsList');
+      const emptyEl = document.getElementById('reportViewerEmpty');
+      const contentEl = document.getElementById('reportViewerContent');
+
+      if (reviewed.length === 0) {
+        listEl.innerHTML = `<div class="p-6 text-center text-xs text-textSecondary">No reports match filters.</div>`;
+        emptyEl.classList.remove('hidden');
+        contentEl.classList.add('hidden');
+        return;
+      }
+
+      emptyEl.classList.add('hidden');
+      contentEl.classList.remove('hidden');
+
+      let activeAlert = reviewed.find((a) => a.review.reportId === state.selectedReportId);
+      if (!activeAlert) {
+        activeAlert = reviewed[0];
+        state.selectedReportId = activeAlert.review.reportId;
+      }
+
+      listEl.innerHTML = reviewed.map((a) => {
+        const isSel = a.review.reportId === state.selectedReportId;
+        return `
+          <button type="button" class="w-full text-left p-4 transition ${isSel ? 'bg-accent/10 border-l-2 border-l-accent' : 'hover:bg-bgHover'}" data-report-id="${a.review.reportId}">
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="font-mono text-xs font-semibold text-accent">${escapeHtml(a.review.reportId)}</span>
+              <span class="font-mono text-[10px] text-textSecondary">${escapeHtml(a.id)}</span>
+            </div>
+            <div class="text-xs font-medium text-textPrimary mb-1.5">${escapeHtml(a.attackType)}</div>
+            <div class="flex flex-wrap items-center gap-1.5 mb-1.5">
+              ${severityBadge(a.severity)}
+              ${statusBadge(a.review.decision)}
+            </div>
+            <div class="text-[11px] text-textSecondary truncate">${escapeHtml(a.review.notes)}</div>
+          </button>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('[data-report-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.selectedReportId = btn.dataset.reportId;
+          renderReports();
+        });
+      });
+
+      renderReportViewer(activeAlert);
+    }
+
+    function renderReportViewer(alert) {
+      const payload = buildReportPayload(alert);
+
+      // Readable Tab
+      const readablePane = document.getElementById('reportReadablePane');
+      readablePane.innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-borderSubtle">
+          <div>
+            <div class="flex items-center gap-2 mb-1">
+              <span class="font-mono text-base font-bold text-textPrimary">${escapeHtml(alert.review.reportId)}</span>
+              <span class="text-textSecondary text-xs">•</span>
+              <span class="font-mono text-xs text-accent">${escapeHtml(alert.id)}</span>
+            </div>
+            <h3 class="text-lg font-bold text-textPrimary">Incident Investigation Report: ${escapeHtml(alert.attackType)}</h3>
+            <p class="text-xs text-textSecondary mt-0.5">Generated on <span class="font-mono">${escapeHtml(alert.review.reviewedAt)}</span> • Analyst: <span class="text-textPrimary">${escapeHtml(alert.review.analyst)}</span></p>
+          </div>
+          <div class="flex items-center gap-2">
+            ${severityBadge(alert.severity)}
+            ${statusBadge(alert.review.decision)}
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div class="rounded-lg bg-bgMain border border-borderSubtle p-3">
+            <div class="text-textSecondary mb-1">ML Classifier</div>
+            <div class="font-mono text-textPrimary font-semibold">XGBoost v2.1</div>
+          </div>
+          <div class="rounded-lg bg-bgMain border border-borderSubtle p-3">
+            <div class="text-textSecondary mb-1">Confidence Score</div>
+            <div class="font-mono text-textPrimary font-semibold">${alert.confidence.toFixed(1)}%</div>
+          </div>
+          <div class="rounded-lg bg-bgMain border border-borderSubtle p-3">
+            <div class="text-textSecondary mb-1">Flow Endpoint</div>
+            <div class="font-mono text-textPrimary font-semibold break-all">${escapeHtml(alert.srcIp)} → ${escapeHtml(alert.dstIp)}:${alert.dstPort}</div>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <h4 class="text-xs font-semibold uppercase tracking-wider text-textSecondary">AI Agent Analysis & Narrative</h4>
+          <p class="text-sm leading-relaxed text-textPrimary/90 bg-bgMain border border-borderSubtle rounded-lg p-3.5">${escapeHtml(alert.agentAnalysis)}</p>
+        </div>
+
+        <div class="space-y-2">
+          <h4 class="text-xs font-semibold uppercase tracking-wider text-textSecondary">MITRE ATT&CK Mapping</h4>
+          ${alert.mitre.map((m) => `
+            <div class="rounded-lg bg-bgMain border border-borderSubtle p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <span class="font-mono font-semibold text-accent mr-2">${escapeHtml(m.id)}</span>
+                <span class="font-semibold text-textPrimary">${escapeHtml(m.name)}</span>
+                <p class="text-textSecondary mt-1">${escapeHtml(m.rationale)}</p>
+              </div>
+              <span class="text-textSecondary">Tactic: <span class="text-textPrimary">${escapeHtml(m.tactic)}</span></span>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="space-y-2">
+          <h4 class="text-xs font-semibold uppercase tracking-wider text-textSecondary">Recommended Mitigation Steps</h4>
+          <ul class="list-disc list-inside space-y-1.5 text-sm text-textPrimary/90 bg-bgMain border border-borderSubtle rounded-lg p-3.5">
+            ${alert.recommendedActions.map((act) => `<li>${escapeHtml(act)}</li>`).join('')}
+          </ul>
+        </div>
+
+        <div class="space-y-2">
+          <h4 class="text-xs font-semibold uppercase tracking-wider text-textSecondary">HITL Final Disposition & Analyst Notes</h4>
+          <div class="rounded-lg bg-bgMain border border-borderSubtle p-4 space-y-2">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="text-textSecondary">Final Decision:</span>
+              ${statusBadge(alert.review.decision)}
+              <span class="text-textSecondary ml-2">Reviewed By:</span>
+              <span class="text-textPrimary font-medium">${escapeHtml(alert.review.analyst)}</span>
+            </div>
+            <p class="text-sm text-textPrimary/90 pt-1">${escapeHtml(alert.review.notes)}</p>
+          </div>
+        </div>
+      `;
+
+      // JSON Tab
+      document.getElementById('reportJsonPre').innerHTML = syntaxHighlightJson(payload);
+
+      // Update Tab visibility
+      const isJson = state.activeReportTab === 'json';
+      document.getElementById('reportReadablePane').classList.toggle('hidden', isJson);
+      document.getElementById('reportJsonPane').classList.toggle('hidden', !isJson);
+      document.getElementById('tabReadableBtn').className = `px-3 py-1.5 rounded-md text-xs font-medium transition ${!isJson ? 'bg-bgHover text-textPrimary' : 'text-textSecondary hover:text-textPrimary'}`;
+      document.getElementById('tabJsonBtn').className = `px-3 py-1.5 rounded-md text-xs font-medium transition ${isJson ? 'bg-bgHover text-textPrimary' : 'text-textSecondary hover:text-textPrimary'}`;
+    }
+
+    function downloadFile(filename, content, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    // =========================================================================
+    // 9. EVENT LISTENERS & INITIALIZATION
+    // =========================================================================
+    document.addEventListener('DOMContentLoaded', () => {
+      // Live clock
+      const updateClock = () => {
+        const d = new Date();
+        document.getElementById('liveClock').textContent = d.toTimeString().slice(0, 8);
+      };
+      updateClock();
+      setInterval(updateClock, 1000);
+
+      // Sidebar Navigation
+      document.querySelectorAll('.nav-btn').forEach((btn) => {
+        btn.addEventListener('click', () => navigateTo(btn.dataset.target));
+      });
+
+      // Mobile menu toggles
+      document.getElementById('mobileMenuBtn').addEventListener('click', () => {
+        document.getElementById('sidebar').classList.toggle('-translate-x-full');
+        document.getElementById('sidebarBackdrop').classList.toggle('hidden');
+      });
+      document.getElementById('sidebarBackdrop').addEventListener('click', () => {
+        document.getElementById('sidebar').classList.add('-translate-x-full');
+        document.getElementById('sidebarBackdrop').classList.add('hidden');
+      });
+
+      // Overview CTA
+      document.getElementById('viewAllQueueBtn').addEventListener('click', () => navigateTo('queue'));
+
+      // Queue Controls
+      ['queueSearch', 'queueSeverity', 'queueStatus', 'queueAttackType', 'queueMinConf'].forEach((id) => {
+        document.getElementById(id).addEventListener('input', renderQueue);
+        document.getElementById(id).addEventListener('change', renderQueue);
+      });
+
+      const resetQueueFilters = () => {
+        document.getElementById('queueSearch').value = '';
+        document.getElementById('queueSeverity').value = 'All';
+        document.getElementById('queueStatus').value = 'All';
+        document.getElementById('queueAttackType').value = 'All';
+        document.getElementById('queueMinConf').value = 0;
+        renderQueue();
+      };
+      document.getElementById('queueResetBtn').addEventListener('click', resetQueueFilters);
+      document.getElementById('queueEmptyResetBtn').addEventListener('click', resetQueueFilters);
+
+      document.getElementById('addTestAlertBtn').addEventListener('click', () => {
+        const alert = createSyntheticAlert();
+        state.alerts.unshift(alert);
+        updateSidebarBadges();
+        renderQueue();
+        showToast(`Added synthetic alert ${alert.id} (${alert.attackType})`, 'info');
+      });
+
+      document.getElementById('uploadCsvBtn').addEventListener('click', () => {
+        document.getElementById('csvFileInput').click();
+      });
+
+      document.getElementById('csvFileInput').addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const lines = String(reader.result || '').split(/\r?\n/).filter((l) => l.trim().length > 0);
+          const count = Math.min(Math.max(lines.length - 1, 1), 3);
+          for (let i = 0; i < count; i++) {
+            state.alerts.unshift(createSyntheticAlert());
+          }
+          updateSidebarBadges();
+          renderQueue();
+          showToast(`Imported ${count} alert(s) from ${file.name}`, 'success');
+          e.target.value = '';
+        };
+        reader.readAsText(file);
+      });
+
+      // Investigation Controls
+      document.getElementById('backToQueueBtn').addEventListener('click', () => navigateTo('queue'));
+      document.getElementById('invSwitcher').addEventListener('change', (e) => {
+        state.selectedAlertId = e.target.value;
+        renderInvestigation();
+      });
+
+      document.querySelectorAll('.decision-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.pendingDecisionSelection = btn.dataset.decision;
+          updateDecisionButtonStyles();
+        });
+      });
+
+      document.getElementById('saveDecisionBtn').addEventListener('click', saveHitlDecision);
+      document.getElementById('viewGeneratedReportBtn').addEventListener('click', () => {
+        const alert = state.alerts.find((a) => a.id === state.selectedAlertId);
+        if (alert && alert.review) {
+          navigateTo('reports', { reportId: alert.review.reportId });
+        }
+      });
+
+      // Reports Controls
+      ['reportSearch', 'reportDecisionFilter', 'reportSeverityFilter'].forEach((id) => {
+        document.getElementById(id).addEventListener('input', renderReports);
+        document.getElementById(id).addEventListener('change', renderReports);
+      });
+
+      document.getElementById('tabReadableBtn').addEventListener('click', () => {
+        state.activeReportTab = 'readable';
+        renderReports();
+      });
+      document.getElementById('tabJsonBtn').addEventListener('click', () => {
+        state.activeReportTab = 'json';
+        renderReports();
+      });
+
+      document.getElementById('copyJsonBtn').addEventListener('click', () => {
+        const alert = getReviewedAlerts().find((a) => a.review.reportId === state.selectedReportId);
+        if (!alert) return;
+        const jsonStr = JSON.stringify(buildReportPayload(alert), null, 2);
+        const ta = document.createElement('textarea');
+        ta.value = jsonStr;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        showToast('Report JSON copied to clipboard!', 'success');
+      });
+
+      document.getElementById('downloadJsonBtn').addEventListener('click', () => {
+        const alert = getReviewedAlerts().find((a) => a.review.reportId === state.selectedReportId);
+        if (!alert) return;
+        downloadFile(`${alert.review.reportId}.json`, JSON.stringify(buildReportPayload(alert), null, 2), 'application/json');
+        showToast(`Downloaded ${alert.review.reportId}.json`, 'info');
+      });
+
+      document.getElementById('downloadTxtBtn').addEventListener('click', () => {
+        const alert = getReviewedAlerts().find((a) => a.review.reportId === state.selectedReportId);
+        if (!alert) return;
+        const txt = [
+          `INCIDENT INVESTIGATION REPORT — ${alert.review.reportId}`,
+          `======================================================`,
+          `Alert ID:        ${alert.id}`,
+          `Timestamp:       ${alert.timestamp}`,
+          `Attack Type:     ${alert.attackType} (${alert.severity})`,
+          `ML Confidence:   ${alert.confidence.toFixed(1)}% (XGBoost v2.1)`,
+          `Endpoints:       ${alert.srcIp}:${alert.srcPort} -> ${alert.dstIp}:${alert.dstPort} (${alert.protocol})`,
+          ``,
+          `AI AGENT ANALYSIS`,
+          `-----------------`,
+          alert.agentAnalysis,
+          ``,
+          `MITRE ATT&CK MAPPING`,
+          `--------------------`,
+          ...alert.mitre.map((m) => `- ${m.id} ${m.name} [Tactic: ${m.tactic}]: ${m.rationale}`),
+          ``,
+          `RECOMMENDED ACTIONS`,
+          `-------------------`,
+          ...alert.recommendedActions.map((act) => `- ${act}`),
+          ``,
+          `HITL FINAL DISPOSITION`,
+          `----------------------`,
+          `Decision:        ${alert.review.decision}`,
+          `Analyst:         ${alert.review.analyst}`,
+          `Reviewed At:     ${alert.review.reviewedAt}`,
+          `Notes:           ${alert.review.notes}`,
+        ].join('\n');
+        downloadFile(`${alert.review.reportId}.txt`, txt, 'text/plain');
+        showToast(`Downloaded ${alert.review.reportId}.txt`, 'info');
+      });
+
+      // Initial render
+      updateSidebarBadges();
+      renderOverview();
+    });
+  </script>
+</body>
+</html>
